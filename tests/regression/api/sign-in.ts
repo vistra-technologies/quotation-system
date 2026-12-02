@@ -46,8 +46,8 @@ export async function authPost(
 export const trustedOrigin = (orgSlug: string, baseURL: string | undefined): string => new URL(apiUrl(orgSlug, "/"), baseURL).origin;
 
 /** Sign `username` in on `ctx` (the context keeps the session cookie on success). */
-export const signIn = (ctx: APIRequestContext, orgSlug: string, username: string, password: string): Promise<APIResponse> =>
-  authPost(ctx, orgSlug, "sign-in/email", { email: toAuthEmail(username, orgSlug), password });
+export const signIn = (ctx: APIRequestContext, orgSlug: string, username: string, password: string, headers?: Record<string, string>): Promise<APIResponse> =>
+  authPost(ctx, orgSlug, "sign-in/email", { email: toAuthEmail(username, orgSlug), password }, headers);
 
 export const sessionCookieLine = (r: APIResponse): string | undefined =>
   r.headersArray().filter((h) => h.name.toLowerCase() === "set-cookie").map((h) => h.value).find((v) => v.includes("session_token="));

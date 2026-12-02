@@ -5,6 +5,7 @@ import { apiForbidden, apiNotFound, apiUnauthorized } from "@/lib/api-error";
 import { ORG_SUSPENDED_CODE, ORG_SUSPENDED_MESSAGE } from "@/lib/org-suspended";
 import { setContext } from "@/lib/log-context";
 import type { SessionData } from "@/lib/session";
+import { logRejectedSession } from "@/lib/session-rejected";
 
 /**
  * Thrown by getApiSession() on authentication or authorization failure.
@@ -91,6 +92,7 @@ export async function getApiSession(
   const sessionData = await auth.api.getSession({ headers: request.headers });
 
   if (!sessionData) {
+    await logRejectedSession(request.headers.get("cookie"));
     throw new ApiAuthError(401, "Not authenticated");
   }
 

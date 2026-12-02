@@ -28,6 +28,9 @@ test("quoted header objects are masked", () => {
 test("session cookie names, qs-sa-token, token= and bearer tokens are masked", () => {
   gone(redact("GET /x?a=1 with __Secure-qs.session_token=s3ss10n.sig%3D"), "s3ss10n");
   gone(redact("qs.session_token=plainsess; Path=/"), "plainsess");
+  gone(redact("x __Secure-qs-stg.session_token=stgsess1.sig; y"), "stgsess1");
+  gone(redact("qs-stg.session_token=stgplain2; Path=/"), "stgplain2");
+  assert.match(redact("x __Secure-qs-stg.session_token=stgsess1.sig; y"), /__Secure-qs-stg\.session_token=\[REDACTED\]/);
   gone(redact("qs-sa-token=satoken123"), "satoken123");
   gone(redact("url https://x/y?token=tk_abcdef&b=2"), "tk_abcdef");
   assert.match(redact("url https://x/y?token=tk_abcdef&b=2"), /&b=2/);

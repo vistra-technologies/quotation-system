@@ -183,12 +183,13 @@ test("H-17-c: Tenancy check — POST with foreign-org componentTypeId returns 42
     return;
   }
   const cloisonsCookie = cloisonsLogin.headers()["set-cookie"] ?? "";
-  const cloisonsSession = cloisonsCookie.match(/__Secure-qs\.session_token=([^;]+)/)?.[1];
+  const cloisonsSessionMatch = cloisonsCookie.match(/((?:__Secure-)?[\w-]+\.session_token)=([^;]+)/);
+  const cloisonsSession = cloisonsSessionMatch?.[2];
   if (!cloisonsSession) {
     test.skip(true, "No session cookie from cloisons login");
     return;
   }
-  const cloisonsHdrs = { Cookie: `__Secure-qs.session_token=${cloisonsSession}` };
+  const cloisonsHdrs = { Cookie: `${cloisonsSessionMatch![1]}=${cloisonsSession}` };
 
   // Get cloisons ComponentType IDs
   const ctRes = await request.get(
@@ -238,12 +239,13 @@ test("H-17-c: Tenancy check — POST with foreign-org componentTypeId returns 42
       return;
     }
     const acmeCookie = acmeLogin.headers()["set-cookie"] ?? "";
-    const acmeSession = acmeCookie.match(/__Secure-qs\.session_token=([^;]+)/)?.[1];
+    const acmeSessionMatch = acmeCookie.match(/((?:__Secure-)?[\w-]+\.session_token)=([^;]+)/);
+    const acmeSession = acmeSessionMatch?.[2];
     if (!acmeSession) {
       test.skip(true, "No session from acme-glass login");
       return;
     }
-    const acmeHdrs = { Cookie: `__Secure-qs.session_token=${acmeSession}` };
+    const acmeHdrs = { Cookie: `${acmeSessionMatch![1]}=${acmeSession}` };
     // acme-glass tries to use cloisons' componentTypeId
     const res = await request.post(
       apiUrl("acme-glass", `/api/v1/orgs/acme-glass/inventory`),
@@ -265,12 +267,13 @@ test("H-17-c: Tenancy check — POST with foreign-org componentTypeId returns 42
   }
 
   const vistraCookie = vistraLogin.headers()["set-cookie"] ?? "";
-  const vistraSession = vistraCookie.match(/__Secure-qs\.session_token=([^;]+)/)?.[1];
+  const vistraSessionMatch = vistraCookie.match(/((?:__Secure-)?[\w-]+\.session_token)=([^;]+)/);
+  const vistraSession = vistraSessionMatch?.[2];
   if (!vistraSession) {
     test.skip(true, "No vistra session");
     return;
   }
-  const vistraHdrs = { Cookie: `__Secure-qs.session_token=${vistraSession}` };
+  const vistraHdrs = { Cookie: `${vistraSessionMatch![1]}=${vistraSession}` };
 
   // vistra tries to use cloisons' CT id → should 422
   const res = await request.post(

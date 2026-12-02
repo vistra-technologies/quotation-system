@@ -15,7 +15,13 @@ covers("GET /api/health");
 covers("GET /api/auth/[...all]");
 covers("POST /api/auth/[...all]");
 
-const COOKIE = "__Secure-qs.session_token";
+// The deployed cookie prefix is env-driven (COOKIE_PREFIX: "qs" default, "qs-stg" on staging) and the runner
+// cannot read the deployment's env, so never hard-code it: a forged cookie is sent under every known name,
+// and the real name is checked by suffix. When the runner exports COOKIE_PREFIX it is also asserted exactly.
+const FORGED_COOKIE = ["__Secure-qs", "qs", "__Secure-qs-stg", "qs-stg"].map((p) => `${p}.session_token=forged.rgr-not-a-token`).join("; ");
+// Only the two legitimate names pass (production "qs", staging "qs-stg"); better-auth's own default
+// ("better-auth.session_token", what an empty prefix would produce) must fail.
+const SESSION_COOKIE_START = /^(?:__Secure-)?qs(?:-stg)?\.session_token=/;
 
 test("GET /api/health → 200 {status: ok, database: connected}", async ({ anon }) => {
   const r = await anon.get("/api/health");
@@ -76,7 +82,7 @@ test.describe("/api/auth/[...all]", () => {
   });
 
   test("a forged session cookie is rejected (401)", async ({ playwright, baseURL, run }) => {
-    const ctx = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { ...bypass(), Cookie: `${COOKIE}=forged.rgr-not-a-token` } });
+    const ctx = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { ...bypass(), Cookie: FORGED_COOKIE } });
     try {
       const r = await ctx.get(apiUrl(run.testOrg.slug, `/api/v1/orgs/${run.testOrg.slug}/me`));
       expect(r.status()).toBe(401);
@@ -101,7 +107,11 @@ test.describe("/api/auth/[...all]", () => {
       expect(attrs).toContain("httponly");
       expect(attrs).toContain("samesite=lax");
       if (new URL(baseURL!).protocol === "https:") {
-        expect(line!.startsWith(`${COOKIE}=`), line).toBe(true);
+        expect(SESSION_COOKIE_START.test(line!), line).toBe(true);
+        const exportedPrefix = process.env.COOKIE_PREFIX?.trim();
+        if (exportedPrefix) expect(line!.startsWith(`__Secure-${exportedPrefix}.session_token=`), line).toBe(true);
+        // test.easeetool.com must never use the production name (the collision this hotfix fixes)
+        if (new URL(baseURL!).hostname.endsWith("test.easeetool.com")) expect(line!.startsWith("__Secure-qs.session_token="), line).toBe(false);
         expect(attrs).toContain("secure");
       }
       // staging/production share the session across org subdomains (crossSubDomainCookies)
