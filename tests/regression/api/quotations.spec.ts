@@ -615,8 +615,9 @@ test.describe("quotation page (UI)", () => {
         ]);
         expect(created.status(), await created.text()).toBe(201);
         const q = (JSON.parse(await created.text()) as { quotation: Q }).quotation;
-        await expect(page.getByTestId("quotation-number")).toHaveText(q.number);
-        await expect(page.getByTestId("quotation-status")).toHaveText("Draft");
+        const main = page.getByRole("main");
+        await expect(main.getByTestId("quotation-number")).toHaveText(q.number);
+        await expect(main.getByTestId("quotation-status")).toHaveText("Draft");
 
         // AC2: one row per stored line, sections grouped by slot (data-driven), no range text on any row (Q-D34).
         const rows = page.getByTestId("quotation-line");
@@ -633,12 +634,12 @@ test.describe("quotation page (UI)", () => {
           await expect(row).toContainText(fmt(l.amount));
         }
         // KPI tiles, Grand total on top and in the totals panel, from one response.
-        const tile = page.getByTestId("quotation-grand-total-tile");
+        const tile = main.getByTestId("quotation-grand-total-tile");
         await expect(tile).toContainText(fmt(q.totals.grandTotal));
         await expect(page.getByTestId("totals-grand")).toHaveText(fmt(q.totals.grandTotal));
 
         // AC3 + AC1c: read-only first; Edit opens the fields; nothing changes while typing, only after Save.
-        const totals = page.getByTestId("quotation-totals");
+        const totals = main.getByTestId("quotation-totals");
         await expect(totals.getByLabel("Transport")).toHaveCount(0);
         await totals.getByRole("button", { name: "Edit", exact: true }).click();
         await totals.getByLabel("Transport").fill("1,000.00");
@@ -812,7 +813,7 @@ test.describe("quotation page (UI)", () => {
       try {
         const page = o.page;
         await page.goto(orgTarget(run, `/projects/${projectId}/quotation`));
-        await expect(page.getByTestId("quotation-number")).toHaveText(q0.number);
+        await expect(page.getByRole("main").getByTestId("quotation-number")).toHaveText(q0.number);
         const dialog = page.getByRole("dialog");
         const confirm = async (open: string, title: string, confirmName: string, tail: string, toast: RegExp) => {
           const btn = page.getByRole("button", { name: open, exact: true }).first();
@@ -932,7 +933,8 @@ test.describe("quotation page (UI)", () => {
         ]);
         expect(res.status(), await res.text()).toBe(201);
         const q = (JSON.parse(await res.text()) as { quotation: Q }).quotation;
-        await expect(page.getByTestId("quotation-number")).toHaveText(q.number);
+        const main = page.getByRole("main");
+        await expect(main.getByTestId("quotation-number")).toHaveText(q.number);
         // AC3: no Edit on the totals, no Renew; Reset all prices stays (no edited line, Q-D33); no range keys in the payload
         await expect(page.getByTestId("quotation-totals").getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
         await expect(page.getByRole("button", { name: "Renew", exact: true })).toHaveCount(0);
@@ -945,7 +947,7 @@ test.describe("quotation page (UI)", () => {
         const usd = await priceItems(as.admin, url, codes, "USD");
         restores.push(usd.restore);
         await page.goto(orgTarget(run, `/projects/${projectId}/quotation`));
-        const banner = page.getByTestId("quotation-banner-currency");
+        const banner = main.getByTestId("quotation-banner-currency");
         await expect(banner).toContainText("The project currency is now USD. This quotation is in AED.");
         const refreshIn = banner.getByRole("button", { name: "Refresh in USD" });
         await expect(refreshIn).toBeEnabled();
@@ -970,9 +972,9 @@ test.describe("quotation page (UI)", () => {
         const reset = await as.admin.post(url(`/projects/${projectId}/reset`));
         expect(reset.status(), await reset.text()).toBe(200);
         await page.goto(orgTarget(run, `/projects/${projectId}/quotation`));
-        await expect(page.getByTestId("quotation-number")).toHaveText(q.number);
+        await expect(main.getByTestId("quotation-number")).toHaveText(q.number);
         expect(await pillState(dist)).toMatchObject({ Summary: "locked", Quotation: "open" });
-        const designBanner = page.getByTestId("quotation-banner-design");
+        const designBanner = main.getByTestId("quotation-banner-design");
         await expect(designBanner).toContainText("Submit the design first.");
         await expect(designBanner.getByRole("link", { name: "Go to Design" })).toBeVisible();
         await expect(page.getByRole("button", { name: "Refresh", exact: true }).first()).toBeDisabled();
