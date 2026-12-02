@@ -431,8 +431,9 @@ test.describe("POST /api/v1/orgs/[orgSlug]/me/device-session", () => {
 
     // explicit Cookie header (the other user's session cookie + a hostile device cookie), no jar involved
     const sessionPart = (await otherCtx.storageState()).cookies.filter((c) => /session_token$/.test(c.name)).map((c) => `${c.name}=${c.value}`).join("; ");
-    for (const value of [ownerSessionId, "00000000-0000-4000-8000-000000000000", "garbage value", "x".repeat(300)]) {
-      const hostile = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { ...bypass(), Cookie: `${sessionPart}; ${name}=${value.replace(/[;\s]/g, "")}` } });
+    for (const value of [ownerSessionId, "00000000-0000-4000-8000-000000000000", "garbage'value", "a.b", "x".repeat(300)]) {
+      // header-safe values (no ';' or whitespace) sent verbatim; the last three fail the id regex / length cap
+      const hostile = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { ...bypass(), Cookie: `${sessionPart}; ${name}=${value}` } });
       contexts.push(hostile);
       const r = await call(hostile, url);
       expect(r.body.revokedPrevious, value.slice(0, 20)).toBe(false);

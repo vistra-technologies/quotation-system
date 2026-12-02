@@ -19,7 +19,9 @@ covers("POST /api/auth/[...all]");
 // cannot read the deployment's env, so never hard-code it: a forged cookie is sent under every known name,
 // and the real name is checked by suffix. When the runner exports COOKIE_PREFIX it is also asserted exactly.
 const FORGED_COOKIE = ["__Secure-qs", "qs", "__Secure-qs-stg", "qs-stg"].map((p) => `${p}.session_token=forged.rgr-not-a-token`).join("; ");
-const SESSION_COOKIE_START = /^(?:__Secure-)?[A-Za-z0-9-]+\.session_token=/;
+// Only the two legitimate names pass (production "qs", staging "qs-stg"); better-auth's own default
+// ("better-auth.session_token", what an empty prefix would produce) must fail.
+const SESSION_COOKIE_START = /^(?:__Secure-)?qs(?:-stg)?\.session_token=/;
 
 test("GET /api/health → 200 {status: ok, database: connected}", async ({ anon }) => {
   const r = await anon.get("/api/health");
