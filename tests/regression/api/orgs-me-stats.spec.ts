@@ -363,8 +363,8 @@ test.describe("POST /api/v1/orgs/[orgSlug]/me/device-session", () => {
     contexts.push(ctx);
     return ctx;
   };
-  const signedIn = async (ctx: APIRequestContext, slug: string, username: string) => {
-    const login = await signIn(ctx, slug, username, runPassword(), { Origin: trustedOrigin(slug, baseURL) });
+  const signedIn = async (ctx: APIRequestContext, slug: string, username: string, bURL: string | undefined) => {
+    const login = await signIn(ctx, slug, username, runPassword(), { Origin: trustedOrigin(slug, bURL) });
     expect(login.status(), await login.text()).toBe(200);
   };
   const sessionIdOf = async (ctx: APIRequestContext, slug: string) => {
@@ -389,7 +389,7 @@ test.describe("POST /api/v1/orgs/[orgSlug]/me/device-session", () => {
 
     // browser 1, first sign-in: nothing to revoke, cookie = this session's id
     const b1 = await jar(playwright, baseURL);
-    await signedIn(b1, slug, u.username);
+    await signedIn(b1, slug, u.username, baseURL);
     const idA = await sessionIdOf(b1, slug);
     const origin = { Origin: trustedOrigin(slug, baseURL) };
     const first = await call(b1, url, origin);
@@ -400,12 +400,12 @@ test.describe("POST /api/v1/orgs/[orgSlug]/me/device-session", () => {
 
     // browser 2 (another PC): no device cookie, so nothing is revoked and browser 1's session survives
     const b2 = await jar(playwright, baseURL);
-    await signedIn(b2, slug, u.username);
+    await signedIn(b2, slug, u.username, baseURL);
     expect((await call(b2, url, origin)).body).toEqual({ revokedPrevious: false });
     expect((await b1.get(url("/me"))).status()).toBe(200);
 
     // browser 1 signs in again: its own previous session (A) is revoked, browser 2's session is not
-    await signedIn(b1, slug, u.username);
+    await signedIn(b1, slug, u.username, baseURL);
     const idB = await sessionIdOf(b1, slug);
     expect(idB).not.toBe(idA);
     const second = await call(b1, url, origin);
@@ -423,11 +423,11 @@ test.describe("POST /api/v1/orgs/[orgSlug]/me/device-session", () => {
     const other = await f.user("member");
     const slug = run.testOrg.slug;
     const ownerCtx = await jar(playwright, baseURL);
-    await signedIn(ownerCtx, slug, owner.username);
+    await signedIn(ownerCtx, slug, owner.username, baseURL);
     const ownerSessionId = await sessionIdOf(ownerCtx, slug);
 
     const otherCtx = await jar(playwright, baseURL);
-    await signedIn(otherCtx, slug, other.username);
+    await signedIn(otherCtx, slug, other.username, baseURL);
     const origin = { Origin: trustedOrigin(slug, baseURL) };
     const name = (await call(otherCtx, url, origin)).cookieName;
 
