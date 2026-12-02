@@ -364,7 +364,7 @@ test.describe("POST /api/v1/orgs/[orgSlug]/me/device-session", () => {
     return ctx;
   };
   const signedIn = async (ctx: APIRequestContext, slug: string, username: string) => {
-    const login = await signIn(ctx, slug, username, runPassword());
+    const login = await signIn(ctx, slug, username, runPassword(), { Origin: trustedOrigin(slug, baseURL) });
     expect(login.status(), await login.text()).toBe(200);
   };
   const sessionIdOf = async (ctx: APIRequestContext, slug: string) => {
