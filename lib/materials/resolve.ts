@@ -6,6 +6,8 @@
  *   1. Aggregates rawLines by (code, unit), summing requirement and merging slots.
  *   2. Resolves each group against the inventory map (UNRESOLVED_CODE / INACTIVE_ITEM / UNIT_MISMATCH).
  *   3. Rounds ONCE on the project total (ceil when soldInWholePacks, exact otherwise), never per-room, never per rawLine.
+ *      Exception (Stage 39, Q-D37): lines whose formula has `aggregation: "perRun"` each round up to whole packs by
+ *      themselves and the results are summed; the pool part of a mixed group is still rounded once.
  *   4. Sorts the resulting list deterministically by (code, unit).
  *
  * Purity contract: imports only from lib/summary/types, lib/materials/evaluate (type-only),
@@ -22,7 +24,12 @@ import type { ProblemCollector } from "@/lib/materials/problems";
 interface AggGroup {
   code: string;
   unit: string;
+  /** Total requirement (pool + perRun), the plain sum reported as `requirement`. */
   requirement: number;
+  /** Stage 39: the pool part of the requirement (summed, rounded once). */
+  poolRequirement: number;
+  /** Stage 39 (Q-D37): one positive requirement per perRun line; each rounds to whole packs by itself. */
+  perRunReqs: number[];
   slots: Set<string>;
   /** Up to 5 rawLines kept for occurrence reporting on failure. */
   sampleLines: RawMaterialLine[];
@@ -95,8 +102,14 @@ export function resolveAndAggregate(
   for (const line of rawLines) {
     const key = `${line.code}|${line.unit}|${line.viaMatch ? "m" : "c"}`;
     const existing = groups.get(key);
+    const perRun = line.aggregation === "perRun";
     if (existing) {
       existing.requirement += line.requirement;
+      if (perRun) {
+        if (line.requirement > 0) existing.perRunReqs.push(line.requirement);
+      } else {
+        existing.poolRequirement += line.requirement;
+      }
       existing.slots.add(line.slot);
       if (existing.sampleLines.length < 5) existing.sampleLines.push(line);
       existing.lineCount++;
@@ -105,6 +118,8 @@ export function resolveAndAggregate(
         code: line.code,
         unit: line.unit,
         requirement: line.requirement,
+        poolRequirement: perRun ? 0 : line.requirement,
+        perRunReqs: perRun && line.requirement > 0 ? [line.requirement] : [],
         slots: new Set([line.slot]),
         sampleLines: [line],
         lineCount: 1,
@@ -117,7 +132,7 @@ export function resolveAndAggregate(
   const materialList: MaterialListLine[] = [];
 
   for (const group of groups.values()) {
-    const { code, unit, requirement, slots, sampleLines, lineCount, viaMatch } = group;
+    const { code, unit, requirement, poolRequirement, perRunReqs, slots, sampleLines, lineCount, viaMatch } = group;
 
     /** Build the occurrences[] array for a failed group (up to 5 entries). */
     const buildOccurrences = () =>
@@ -213,7 +228,10 @@ export function resolveAndAggregate(
     }
 
     // Step 2f: success: rounding applied ONCE here on the project total (Q-D16)
-    const quantity = itemQuantity(requirement, item.perUnitQuantity, item.soldInWholePacks, unit);
+    // Stage 39 (Q-D37): each perRun line rounds up to whole packs by itself (overriding soldInWholePacks); the pool
+    // part keeps today's rule (one rounding on the pool sum). A pool sum of 0 or less adds nothing.
+    let quantity = itemQuantity(poolRequirement, item.perUnitQuantity, item.soldInWholePacks, unit);
+    for (const r of perRunReqs) quantity += itemQuantity(r, item.perUnitQuantity, true, unit);
     const slotArr = Array.from(slots);
     materialList.push({
       code,

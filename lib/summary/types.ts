@@ -38,6 +38,11 @@ export interface FormulaDef {
   unit: string;
   /** expr-eval expression. */
   quantity: string;
+  /**
+   * Stage 39 (Q-D37): how this formula's lines combine with others of the same (code, unit). Absent = "pool"
+   * (summed, rounded once). "perRun": each firing (one RawMaterialLine) rounds up to whole packs by itself.
+   */
+  aggregation?: "pool" | "perRun";
 }
 
 export interface FormulaSetBody {

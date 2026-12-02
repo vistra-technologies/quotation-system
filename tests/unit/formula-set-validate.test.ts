@@ -8,6 +8,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import formulaSetV1Doc from "../../prisma/formula-sets/glass-partition-standard-v1.json";
 import { validateFormulaSetBody } from "../../lib/formula-set/validate";
+import cloisonsV5 from "./fixtures/cloisons_formula_set.v5.json";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -446,5 +447,34 @@ describe("Validator 2 — cross-slot calc.* reference rejected", () => {
     };
     const result = validateFormulaSetBody(body);
     assert.equal(result.ok, true, `expected ok:true, got: ${result.ok ? "" : (result as { ok: false; errors: string[] }).errors.join("; ")}`);
+  });
+});
+
+// ── Stage 39 (Q-D37): aggregation ─────────────────────────────────────────────────────────────
+
+describe("Stage 39 aggregation (Unit AC2)", () => {
+  const errs = (r: ReturnType<typeof validateFormulaSetBody>) => (r.ok ? [] : (r as { ok: false; errors: string[] }).errors);
+
+  test("accepts an absent aggregation, \"pool\" and \"perRun\"", () => {
+    assert.equal(validateFormulaSetBody(minimalV2()).ok, true);
+    assert.equal(validateFormulaSetBody(minimalV2({ aggregation: "pool" })).ok, true);
+    assert.equal(validateFormulaSetBody(minimalV2({ aggregation: "perRun" })).ok, true);
+  });
+
+  for (const bad of ["PerRun", "perrun", "", "sideways", 1, null, {}, true]) {
+    test(`rejects aggregation ${JSON.stringify(bad)} naming the formula id`, () => {
+      const r = validateFormulaSetBody(minimalV2({ aggregation: bad }));
+      assert.equal(r.ok, false);
+      assert.ok(errs(r).some((e) => e.includes('formula "glassPanel"') && e.includes("aggregation must be")), errs(r).join("; "));
+    });
+  }
+
+  test("the committed v1 seed document still validates", () => {
+    assert.equal(validateFormulaSetBody(formulaSetV1Doc).ok, true);
+  });
+
+  test("the v5 Cloisons fixture validates", () => {
+    const r = validateFormulaSetBody(cloisonsV5);
+    assert.equal(r.ok, true, errs(r).join("; "));
   });
 });

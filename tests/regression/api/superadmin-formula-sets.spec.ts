@@ -113,6 +113,29 @@ test.describe("SuperAdmin formula sets", () => {
     expect(created.body).toEqual(f({ materialMatch: { itemType: "GLASS" } }));
   });
 
+  test("Stage 39 perRun aggregation validator: anything but \"pool\" / \"perRun\" -> 400 naming the formula, nothing created; pool and perRun are accepted and stored verbatim", async ({ sa, run, ledger }) => {
+    const bad = `${run.prefix}fsagg-${tag()}`;
+    const body = (aggregation?: unknown) => ({
+      schemaVersion: 2,
+      slots: { GLASS: { role: "glass", requiredParams: [{ key: "code" }] } },
+      formulas: [{ id: "glassPane", slot: "GLASS", grain: "CELL", materialCode: "{param.code}", unit: "pieces", quantity: "1", ...(aggregation === undefined ? {} : { aggregation }) }],
+    });
+    for (const [what, value] of [["sideways", "sideways"], ["wrong case", "PerRun"], ["empty string", ""], ["number", 1], ["null", null]] as Array<[string, unknown]>) {
+      const r = await sa.post(`${SA}/formula-sets`, { data: { name: bad, body: body(value) } });
+      await undoAcceptedFormulaSet(sa, r, what);
+      const res = await json<{ error: string; validationErrors: string[] }>(r, 400, what);
+      expect(res.error, what).toBe("Validation failed");
+      expect(res.validationErrors.some((e) => e.includes('formula "glassPane": aggregation must be "pool" or "perRun"')), `${what}: ${JSON.stringify(res.validationErrors)}`).toBe(true);
+    }
+    expect((await list(sa)).filter((s) => s.name.startsWith(bad))).toEqual([]);
+
+    for (const value of ["pool", "perRun"]) {
+      const ok = await postFormulaSet(sa, ledger, { name: `${run.prefix}fsagg-ok-${tag()}`, body: body(value) });
+      const created = (await json<{ formulaSet: FormulaSetDetail }>(ok, 201)).formulaSet;
+      expect(created.body, `aggregation ${value} stored verbatim`).toEqual(body(value));
+    }
+  });
+
   test("POST creates v1 (name trimmed, a sent `version` ignored, unlocked); the same name again becomes v2; audit INSERT at platform scope", async ({ sa, run, ledger }) => {
     name = `${run.prefix}fs-${tag()}`;
     const body = await seededBody(sa, run);

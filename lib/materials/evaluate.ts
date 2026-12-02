@@ -44,6 +44,8 @@ export interface RawMaterialLine {
   partitionId: string;
   /** Stage 37: the line came from a `materialMatch` formula (one line per matched item). */
   viaMatch?: boolean;
+  /** Stage 39 (Q-D37): FormulaDef.aggregation (the evaluator always sets it; absent = "pool"). The evaluator never rounds. */
+  aggregation?: "pool" | "perRun";
 }
 
 // ─── Evaluator input (pre-processed by buildMaterials in index.ts) ───────────
@@ -259,7 +261,7 @@ function emitMatchLines(
   rawLines: RawMaterialLine[],
   collector: ProblemCollector,
   candidates: ReadonlyArray<MatchCandidate>,
-  formula: { id: string; unit: string },
+  formula: { id: string; unit: string; aggregation?: "pool" | "perRun" },
   slotCode: string,
   sel: PreparedSelection,
   site: MatchSite,
@@ -283,6 +285,7 @@ function emitMatchLines(
         roomId: site.roomId,
         partitionId: site.partitionId,
         viaMatch: true,
+        aggregation: formula.aggregation === "perRun" ? "perRun" : "pool",
       });
     }
     return;
@@ -509,6 +512,7 @@ export function evaluateAll(input: EvalInput, collector: ProblemCollector): RawM
                 formulaId: formula.id,
                 roomId: room.id,
                 partitionId: partition.id,
+                aggregation: formula.aggregation === "perRun" ? "perRun" : "pool",
               });
 
               // Accumulate into calcScope for downstream formulas in this cell's evaluation
@@ -689,6 +693,7 @@ export function evaluateAll(input: EvalInput, collector: ProblemCollector): RawM
             formulaId: formula.id,
             roomId: room.id,
             partitionId: partition.id,
+            aggregation: formula.aggregation === "perRun" ? "perRun" : "pool",
           });
 
           calcScope[formula.id] = req;

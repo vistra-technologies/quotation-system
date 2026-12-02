@@ -45,6 +45,7 @@ test("J6: formula set author → assign → new version → assign → what pinn
   const B = (p: string) => orgApi(org.slug, p);
   const ctx = await playwright.request.newContext({ baseURL, extraHTTPHeaders: process.env.VERCEL_AUTOMATION_BYPASS_SECRET ? { "x-vercel-protection-bypass": process.env.VERCEL_AUTOMATION_BYPASS_SECRET } : {} });
   let v2: FormulaSetDetail | undefined;
+  let v3: FormulaSetDetail | undefined;
   try {
     expect((await signIn(ctx, org.slug, "admin", runPassword())).status()).toBe(200);
     const admin = new Guarded(ctx, createAllowance([org.slug], [org.id]));
@@ -153,6 +154,31 @@ test("J6: formula set author → assign → new version → assign → what pinn
         const detail = async (id: string) => (await json<{ formulaSet: FormulaSetDetail }>(await sa.get(`${SA}/formula-sets/${id}`))).formulaSet;
         expect(await detail(v1.id)).toMatchObject({ locked: false, inUseBy: { orgCount: 0, projectCount: 0, calculationCount: 0 } });
         expect(await detail(v2!.id)).toMatchObject({ locked: true, inUseBy: { orgCount: 1, projectCount: 2, calculationCount: 2 } });
+
+        // Stage 39 (Q-D37) perRun: v3 = v2 with aggregation "perRun" on profileL only. Two identical 4000 x 3000 glass
+        // walls (wall/wall each, no door) need 10 m of L each: pooled 20 m / 3 = 7 sticks, perRun 4 + 4 = 8 sticks.
+        // profileI (still pooled) shows the difference inside one project; the requirement is the plain total either way.
+        const rv3 = await sa.post(`${SA}/formula-sets/${v2!.id}/version`, { data: {} });
+        v3 = (await json<{ formulaSet: FormulaSetDetail }>(rv3, 201)).formulaSet;
+        ledgerFormulaSet(sa, ledger, v3);
+        expect(v3).toMatchObject({ name, version: 3, locked: false });
+        const body3 = structuredClone(v3.body) as Body;
+        for (const f of body3.formulas) if (f.id === "profileL") (f as Record<string, unknown>).aggregation = "perRun";
+        const patched = (await json<{ formulaSet: FormulaSetDetail }>(await sa.patch(`${SA}/formula-sets/${v3.id}`, { data: { body: body3 } }))).formulaSet;
+        expect((patched.body as Body).formulas.find((f) => f.id === "profileL"), "the aggregation key is stored verbatim").toMatchObject({ aggregation: "perRun" });
+        expect(await assign(v3.id)).toMatchObject({ activeFormulaSetId: v3.id, formulaSetLabel: `${name} v3` });
+        const p3 = await json<{ project: { id: string; formulaSetId: string } }>(await admin.post(B("/projects"), { data: { name: `${run.prefix}j6-p3`, currency: "AED", projectLocation: "Dubai UAE" } }), 201);
+        expect(p3.project.formulaSetId).toBe(v3.id);
+        const { partitionIds } = await buildRoom(admin, org.slug, run.prefix, p3.project.id, [wallOf(4000, 3000), PLAIN, wallOf(4000, 3000), PLAIN]);
+        expect(partitionIds).toHaveLength(2);
+        const gs3 = await addSelection(admin, org.slug, p3.project.id, "GLASS", `${run.prefix}J6 Glass 3`, glassCfg(glass));
+        for (const pid of partitionIds) {
+          await json(await admin.patch(B(`/partitions/${pid}`), { data: { heightMm: 3000, design: designOf([[4000, [[3000, gs3]]]]) } }));
+        }
+        const k3 = await submit(p3.project.id);
+        expect(k3.formulaSet).toEqual({ name, version: 3 });
+        expectLines(k3.materialList, glass, { profileL: { requirement: 20, quantity: 8 }, profileI: { requirement: 20, quantity: 7 }, profileU: { requirement: 8, quantity: 3 } }, "v3 perRun");
+        expect((await recompute(p3.project.id)).materialList, "Recompute keeps the perRun quantity").toEqual(k3.materialList);
       },
       globalStateFailuresFile(run.storageDir),
     );
@@ -174,5 +200,7 @@ test("J6: formula set author → assign → new version → assign → what pinn
   ledger.remove(org.id);
   expect(await json(await sa.delete(`${SA}/formula-sets/${v2!.id}`))).toEqual({ id: v2!.id });
   ledger.remove(v2!.id);
+  expect(await json(await sa.delete(`${SA}/formula-sets/${v3!.id}`))).toEqual({ id: v3!.id });
+  ledger.remove(v3!.id);
   expect((await sa.get(`${SA}/formula-sets/${v2!.id}`)).status()).toBe(404);
 });

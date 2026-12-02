@@ -263,6 +263,12 @@ export function validateFormulaSetBody(body: unknown): { ok: true } | { ok: fals
     } else if (!hasCode && !hasMatch) {
       errors.push(`formula "${id}": exactly one of materialCode or materialMatch is required`);
     }
+    // Stage 39 (Q-D37): aggregation, when the key is present at all (null and "" included), must be "pool" or "perRun".
+    if (Object.prototype.hasOwnProperty.call(fRec, "aggregation")) {
+      if (fRec.aggregation !== "pool" && fRec.aggregation !== "perRun") {
+        errors.push(`formula "${id}": aggregation must be "pool" or "perRun" (got ${JSON.stringify(fRec.aggregation) ?? "undefined"})`);
+      }
+    }
     if (hasCode && typeof fRec.materialCode !== "string") {
       errors.push(`formula "${id}": materialCode must be a string`);
     }

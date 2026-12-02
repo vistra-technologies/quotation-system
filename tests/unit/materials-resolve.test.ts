@@ -395,3 +395,77 @@ describe("resolveAndAggregate, rounding on the project total (Stage 37)", () => 
     assert.equal(result[0].unit, "roll");
   });
 });
+
+// ─── Stage 39 (Q-D37): perRun aggregation ─────────────────────────────────────
+
+describe("perRun aggregation (Stage 39 AC1)", () => {
+  const run = (lines: RawMaterialLine[], inv: Map<string, InventoryRow>) => {
+    const c = new ProblemCollector();
+    const out = resolveAndAggregate(lines, inv, c, emptyLabels, emptyLabels);
+    return { out, c };
+  };
+  const perRun = (requirement: number, over: Partial<RawMaterialLine> = {}) =>
+    makeLine({ code: "L", requirement, aggregation: "perRun", ...over });
+  const pool = (requirement: number, over: Partial<RawMaterialLine> = {}) =>
+    makeLine({ code: "L", requirement, ...over });
+
+  test("perRun [6.7, 5.7, 6.7, 5.7] at pack 3 buys 10 (pooled would buy 9)", () => {
+    const inv = makeInventoryMap([["L", { perUnitQuantity: 3 }]]);
+    const lines = [6.7, 5.7, 6.7, 5.7].map((r) => perRun(r));
+    const { out, c } = run(lines, inv);
+    assert.equal(c.hasAny(), false);
+    assert.equal(out[0].quantity, 10);
+    assert.ok(Math.abs(out[0].requirement - 24.8) < 1e-9);
+    const pooled = run([6.7, 5.7, 6.7, 5.7].map((r) => pool(r)), inv).out;
+    assert.equal(pooled[0].quantity, 9);
+  });
+
+  test("perRun with soldInWholePacks=false still rounds each line to whole packs", () => {
+    const inv = makeInventoryMap([["L", { perUnitQuantity: 3, soldInWholePacks: false }]]);
+    const { out } = run([perRun(6.7), perRun(5.7)], inv);
+    assert.equal(out[0].quantity, 3 + 2);
+  });
+
+  test("a zero (or negative) requirement perRun line adds 0 and a lone zero line buys 0", () => {
+    const inv = makeInventoryMap([["L", { perUnitQuantity: 3 }]]);
+    assert.equal(run([perRun(6.7), perRun(0), perRun(-1)], inv).out[0].quantity, 3);
+    assert.equal(run([perRun(0)], inv).out[0].quantity, 0);
+  });
+
+  test("mixed group: perRun [6.7] + pool [1.0, 1.1] at pack 3 buys 3 + 1 = 4", () => {
+    const inv = makeInventoryMap([["L", { perUnitQuantity: 3 }]]);
+    const { out } = run([perRun(6.7), pool(1.0), pool(1.1)], inv);
+    assert.equal(out[0].quantity, 4);
+    assert.ok(Math.abs(out[0].requirement - 8.8) < 1e-9);
+  });
+
+  test("mixed group where the pool part sums to 0 adds no pack from the pool part", () => {
+    const inv = makeInventoryMap([["L", { perUnitQuantity: 3 }]]);
+    assert.equal(run([perRun(6.7), pool(0)], inv).out[0].quantity, 3);
+  });
+
+  test("mixed group, item not sold in whole packs: perRun ceil + exact pool part", () => {
+    const inv = makeInventoryMap([["L", { perUnitQuantity: 3, soldInWholePacks: false }]]);
+    const { out } = run([perRun(6.7), pool(1.0), pool(1.1)], inv);
+    assert.equal(out[0].quantity, 3 + 0.7);
+  });
+
+  test("pool-only groups are unchanged (same as itemQuantity on the sum)", () => {
+    const inv = makeInventoryMap([["L", { perUnitQuantity: 3 }]]);
+    const { out } = run([pool(6.7), pool(5.7), pool(6.7), pool(5.7)], inv);
+    assert.equal(out[0].quantity, itemQuantity(24.8, 3, true, "metres"));
+  });
+
+  test("a materialMatch perRun formula follows the same rule", () => {
+    const inv = makeInventoryMap([["G", { perUnitQuantity: 3, rows: { a: "1" } }]]);
+    const lines = [6.7, 5.7].map((r) => makeLine({ code: "G", requirement: r, viaMatch: true, aggregation: "perRun" }));
+    const { out, c } = run(lines, inv);
+    assert.equal(c.hasAny(), false);
+    assert.equal(out[0].quantity, 5);
+  });
+
+  test("float sums at a pack boundary keep the 1e-9 tolerance (perRun line of 3.0000000000000004)", () => {
+    const inv = makeInventoryMap([["L", { perUnitQuantity: 3 }]]);
+    assert.equal(run([perRun(3.0000000000000004), perRun(3)], inv).out[0].quantity, 2);
+  });
+});
