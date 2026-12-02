@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { setContext } from "@/lib/log-context";
 import { prisma } from "@/lib/prisma";
+import { logRejectedSession } from "@/lib/session-rejected";
 
 /**
  * Typed shape returned by getSession().  The authoritative organizationId comes
@@ -41,6 +42,7 @@ async function getSessionImpl(): Promise<SessionData | null> {
   });
 
   if (!sessionData) {
+    await logRejectedSession(requestHeaders.get("cookie"));
     return null;
   }
 
