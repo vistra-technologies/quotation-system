@@ -17,12 +17,25 @@ export function secretsFromEnv(env: Record<string, string | undefined> = process
 
 const HEADER_NAMES = "cookie|set-cookie|authorization|proxy-authorization|x-vercel-protection-bypass|x-vercel-set-bypass-cookie";
 
+const HEADER_NAME_SET = new Set(HEADER_NAMES.split("|"));
+
+/**
+ * Masks the VALUE of every secret header in a headers object (names kept, matched case-insensitively).
+ * Use it before a headers object (e.g. an `extraHTTPHeaders` option or a response's headers) is stringified,
+ * logged or attached anywhere; `redact` handles the same headers once they are already text.
+ */
+export function redactHeaders<T extends Record<string, unknown>>(headers: T): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(headers)) out[k] = HEADER_NAME_SET.has(k.toLowerCase()) ? MASK : v;
+  return out;
+}
+
 export function redact(text: string, secrets: string[] = []): string {
   let s = text;
   // 1. literal secret values (longest first so a prefix secret cannot leave a tail behind)
   for (const v of [...new Set(secrets.filter((x) => x.length >= 6))].sort((a, b) => b.length - a.length)) s = s.split(v).join(MASK);
   // 2. whole header lines: `Cookie: a=b; c=d`
-  s = s.replace(new RegExp(`^([ \\t]*(?:${HEADER_NAMES})[ \\t]*[:=][ \\t]*).*$`, "gim"), `$1${MASK}`);
+  s = s.replace(new RegExp(`^([ \\t]*(?:-[ \\t]+)?(?:${HEADER_NAMES})[ \\t]*[:=][ \\t]*).*$`, "gim"), `$1${MASK}`);
   // 3. quoted header/JSON-ish forms: 'cookie': '...' / "authorization": "..."
   s = s.replace(new RegExp(`((["'])(?:${HEADER_NAMES})\\2\\s*[:=]\\s*)(["'])(?:\\\\.|(?!\\3).)*\\3`, "gi"), `$1"${MASK}"`);
   // 4. session cookies / SA token by name

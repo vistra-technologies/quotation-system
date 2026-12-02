@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { redact, secretsFromEnv, MASK } from "../regression/report/redact";
+import { redact, redactHeaders, secretsFromEnv, MASK } from "../regression/report/redact";
 import { assembleReportData, reportExitCode, parseUnitCounts, deepRedact, type ResultsFile } from "../regression/report/assemble";
 import { renderReport } from "../regression/report/render-html";
 
@@ -109,4 +109,31 @@ test("report exit code: 0 only on PASS; skipped test / malformed cleanup / unpar
 
 test("skipped unit tests count as failing", () => {
   assert.equal(parseUnitCounts("# tests 3\n# pass 2\n# fail 0\n# skipped 1")!.failed, 1);
+});
+
+test("redactHeaders masks the four secret headers in any case, keeps names and other headers", () => {
+  const out = redactHeaders({
+    "X-Vercel-Protection-Bypass": "bypassvalue1",
+    COOKIE: "__Secure-qs.session_token=abc123",
+    "Set-Cookie": "qs-sa-token=sat999",
+    authorization: "Bearer tok123",
+    accept: "application/json",
+  });
+  assert.deepEqual(out, {
+    "X-Vercel-Protection-Bypass": MASK,
+    COOKIE: MASK,
+    "Set-Cookie": MASK,
+    authorization: MASK,
+    accept: "application/json",
+  });
+  const text = JSON.stringify(out);
+  for (const s of ["bypassvalue1", "abc123", "sat999", "tok123"]) gone(text, s);
+});
+
+test("each secret header (any case) is masked in a raw header string and a Playwright-style error", () => {
+  for (const name of ["x-vercel-protection-bypass", "X-VERCEL-PROTECTION-BYPASS", "Cookie", "SET-COOKIE", "Authorization"]) {
+    gone(redact(`${name}: topsecretvalue9`), "topsecretvalue9");
+    gone(redact(`apiRequestContext.get: socket hang up\nCall log:\n  - ${name}: topsecretvalue9\n  - accept: */*`), "topsecretvalue9");
+    gone(redact(`options: { extraHTTPHeaders: { '${name}': 'topsecretvalue9' } }`), "topsecretvalue9");
+  }
 });
