@@ -58,8 +58,9 @@ export const ALLOWED: { why: string; match: (problem: string) => boolean }[] = [
   {
     why:
       "Vercel's preview toolbar (injected on preview deployments such as test.easeetool.com, not app code): its vercel.live calls, " +
-      "its /.well-known/vercel/* calls and its OPTIONS probes of the current page URL on the suite's own hosts (neither app code nor " +
-      "Next.js issues OPTIONS — grep), cancelled when the page navigates or closes",
+      "its /.well-known/vercel/* calls and its OPTIONS and HEAD probes of the current page URL on the suite's own hosts (neither app " +
+      "code nor Next.js issues OPTIONS or HEAD fetches — grep; the alias toolbar's HEAD probe was captured on a branch alias, Stage 39 " +
+      "Batch 1), cancelled when the page navigates or closes",
     match: (p) => {
       const f = parseFailure(p);
       if (!f || f.error !== "net::ERR_ABORTED") return false;
@@ -67,7 +68,7 @@ export const ALLOWED: { why: string; match: (problem: string) => boolean }[] = [
       if (u.protocol === "https:" && u.hostname === "vercel.live") return true;
       if (!onSuiteHost(f.url) && !(onThrowawayOrgHost(f.url) && u.pathname.startsWith("/.well-known/vercel/"))) return false;
       if (u.pathname.startsWith("/.well-known/vercel/")) return true;
-      return f.kind === "fetch/OPTIONS" && !u.pathname.startsWith("/api/");
+      return (f.kind === "fetch/OPTIONS" || f.kind === "fetch/HEAD") && !u.pathname.startsWith("/api/");
     },
   },
 ];

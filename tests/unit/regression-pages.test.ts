@@ -56,6 +56,14 @@ test("collector allow-list: only browser-aborted RSC, superseded navigations and
   assert.ok(!ok("request failed [script] https://evil.example/vercel.live/x net::ERR_ABORTED"));
   assert.ok(ok("request failed [fetch/OPTIONS] https://e2e-testorg.test.easeetool.com/dashboard net::ERR_ABORTED"));
   assert.ok(!ok("request failed [fetch/OPTIONS] https://e2e-testorg.test.easeetool.com/api/v1/orgs/x/me net::ERR_ABORTED"));
+  // the alias toolbar's HEAD probe of the current page (captured Stage 39 Batch 1)
+  assert.ok(ok("request failed [fetch/HEAD] https://e2e-testorg.test.easeetool.com/projects/abc/summary net::ERR_ABORTED"));
+  assert.ok(!ok("request failed [fetch/HEAD] https://e2e-testorg.test.easeetool.com/api/v1/orgs/x/me net::ERR_ABORTED")); // API path
+  assert.ok(!ok("request failed [fetch/HEAD] https://e2e-testorg.test.easeetool.com/projects net::ERR_FAILED")); // not ERR_ABORTED
+  assert.ok(!ok("request failed [fetch/HEAD] https://evil.example/projects net::ERR_ABORTED")); // foreign host
+  assert.ok(!ok("request failed [fetch/HEAD] https://other-org.test.easeetool.com/projects net::ERR_ABORTED")); // other org host
+  assert.ok(ok("request failed [fetch/HEAD/rsc] https://e2e-testorg.test.easeetool.com/projects net::ERR_ABORTED")); // an aborted RSC HEAD is covered by entry 1
+  assert.ok(!ok("HTTP 503 https://e2e-testorg.test.easeetool.com/projects")); // any 5xx
   assert.ok(!ok("request failed [fetch/POST] https://e2e-testorg.test.easeetool.com/ net::ERR_ABORTED"));
   assert.ok(!ok("console.error: Failed to load resource: the server responded with a status of 500 ()"));
   assert.ok(!ok("pageerror: MISSING_MESSAGE: Could not resolve `selections` in messages"));
