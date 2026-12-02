@@ -3,6 +3,7 @@ import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
 import { prisma } from "@/lib/prisma";
 import { ORG_SUSPENDED_CODE, ORG_SUSPENDED_MESSAGE } from "@/lib/org-suspended";
+import { getCookiePrefix } from "@/lib/cookie-prefix";
 
 /**
  * better-auth server instance.
@@ -67,8 +68,10 @@ export const auth = betterAuth({
   database: prismaAdapter(prisma, { provider: "postgresql" }),
 
   advanced: {
-    // Distinct cookie prefix so qs-* cookies don't collide with other tools.
-    cookiePrefix: "qs",
+    // Env-driven cookie prefix (default "qs", so Production is unchanged). The staging Preview sets
+    // COOKIE_PREFIX=qs-stg: both environments use Domain=.easeetool.com, and one shared name made a test
+    // sign-in overwrite the production cookie (hotfix 2026-12-02).
+    cookiePrefix: getCookiePrefix(),
     // Share the session cookie across all *.easeetool.com subdomains (Stage 10
     // subdomain routing).  Each org lives on its own subdomain; without this the
     // browser treats acme-glass.easeetool.com and vistra.easeetool.com as

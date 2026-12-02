@@ -26,7 +26,7 @@ export function redact(text: string, secrets: string[] = []): string {
   // 3. quoted header/JSON-ish forms: 'cookie': '...' / "authorization": "..."
   s = s.replace(new RegExp(`((["'])(?:${HEADER_NAMES})\\2\\s*[:=]\\s*)(["'])(?:\\\\.|(?!\\3).)*\\3`, "gi"), `$1"${MASK}"`);
   // 4. session cookies / SA token by name
-  s = s.replace(/((?:__Secure-)?qs\.session_token|qs-sa-token)=[^;\s"',]+/g, `$1=${MASK}`);
+  s = s.replace(/((?:__Secure-)?[A-Za-z0-9-]+\.session_token|qs-sa-token)=[^;\s"',]+/g, `$1=${MASK}`);
   // 5. JSON password fields (also the backslash-escaped form seen in stringified bodies)
   s = s.replace(/("(?:password|newPassword|adminPassword)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi, `$1"${MASK}"`);
   s = s.replace(/(\\"(?:password|newPassword|adminPassword)\\"\s*:\s*)\\".*?\\"/gi, `$1\\"${MASK}\\"`);
