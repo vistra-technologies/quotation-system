@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { FullConfig, Reporter, Suite, TestCase, TestError, TestResult } from "@playwright/test/reporter";
 import { redactOutput } from "./redact";
+import { redactAttachmentDumps, redactErrorDumps } from "./redact-files";
 
 /**
  * Replaces Playwright's built-in `list` reporter, which prints each failed test's full error (an
@@ -28,7 +29,9 @@ export default class RedactingLineReporter implements Reporter {
   printsToStdio() {
     return true;
   }
-  onBegin(_config: FullConfig, suite: Suite) {
+  private outputDir = "";
+  onBegin(config: FullConfig, suite: Suite) {
+    this.outputDir = config.projects[0]?.outputDir ?? "";
     console.log(`Running ${suite.allTests().length} tests`);
     console.log("");
   }
@@ -37,6 +40,8 @@ export default class RedactingLineReporter implements Reporter {
     return `[${t.parent.project()?.name ?? ""}] › ${file}:${t.location.line}:${t.location.column} › ${t.titlePath().slice(3).join(" › ")}`;
   }
   onTestEnd(t: TestCase, r: TestResult) {
+    // Playwright writes error-context.md (the full error incl. the call log) itself, outside any reporter: mask it in place
+    redactAttachmentDumps(r.attachments);
     this.n += 1;
     console.log(formatTestLine(this.n, this.fullTitle(t), r.status, r.duration));
     const o = t.outcome();
@@ -57,6 +62,7 @@ export default class RedactingLineReporter implements Reporter {
     console.log(redactOutput(error.message ?? error.stack ?? error.value ?? "error"));
   }
   onEnd() {
+    if (this.outputDir) redactErrorDumps(this.outputDir); // sweep: any dump that was not seen as an attachment
     console.log("");
     this.failures.forEach((f, i) => console.log(formatErrors(this.fullTitle(f.test), f.errors, i + 1)));
     const mins = ((Date.now() - this.startedAt) / 60000).toFixed(1);

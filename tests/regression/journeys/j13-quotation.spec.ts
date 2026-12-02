@@ -93,7 +93,7 @@ test("J13: submitted design -> Create quotation -> edit inputs -> Refresh -> PDF
       dialog.getByRole("button", { name: "Refresh", exact: true }).click(),
     ]);
     expect(refreshed.status(), await refreshed.text()).toBe(200);
-    await expect(designBanner).toHaveCount(0);
+    await expect(page.getByTestId("quotation-banner-design")).toHaveCount(0);
     const q3 = (await getJson<{ quotation: Q }>(as.admin, T(c, `/projects/${projectId}/quotation`))).quotation;
     expect(q3.designChanged).toBe(false);
     expect(q3.transport).toBe("500.00");

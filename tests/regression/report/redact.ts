@@ -52,7 +52,7 @@ export function redact(text: string, secrets: string[] = []): string {
 }
 
 /** Playwright colours its error text; the ANSI codes sit in front of call-log header lines, so strip them before `redact`. */
-export const stripAnsi = (s: string): string => s.replace(/\[[0-9;]*m/g, "");
+export const stripAnsi = (s: string): string => s.replace(/\u001b\[[0-9;]*m/g, "");
 
 /** The one entry point for any Playwright error text the suite prints or writes: strip colour codes, then redact. */
 export function redactOutput(text: string, env: Record<string, string | undefined> = process.env): string {

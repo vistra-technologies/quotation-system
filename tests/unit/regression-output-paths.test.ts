@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { redactOutput, stripAnsi } from "../regression/report/redact";
 import { formatTestLine, formatErrors } from "../regression/report/line-reporter";
+import { redactAttachmentDumps, redactErrorDumps, redactFileInPlace } from "../regression/report/redact-files";
 import { redactedCleanupReport, cleanupFailureMessage } from "../regression/report/cleanup-output";
 
 /** A real APIRequestContext failure: dim ANSI codes sit in front of every call-log header line. */
@@ -48,4 +52,37 @@ test("paths 2 and 3, teardown: cleanup.json content and the thrown message are r
   assert.equal(safe.created, 2, "non-string fields untouched");
   assert.deepEqual(safe.strays, report.strays);
   assert.match(cleanupFailureMessage(safe), /^regression cleanup FAILED\n/);
+});
+
+test("path 4, Playwright's own error-context.md: redacted in place (attachment path and directory sweep)", () => {
+  const dumpOf = (title: string) => [
+    "# Instructions", "", "- Following Playwright test failed.", "", "# Test info", "", `- Name: ${title}`, "",
+    "# Error details", "", "```", playwrightError, "```", "", "# Test source", "", "```ts", "  82 |     await ctx.post(url);", "```", "",
+  ].join("\n");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rgr-errctx-"));
+  try {
+    const a = path.join(dir, "test-a");
+    const b = path.join(dir, "nested", "test-b");
+    fs.mkdirSync(a, { recursive: true });
+    fs.mkdirSync(b, { recursive: true });
+    const fa = path.join(a, "error-context.md");
+    const fb = path.join(b, "error-context.md");
+    const other = path.join(a, "notes.md");
+    fs.writeFileSync(fa, dumpOf("A"));
+    fs.writeFileSync(fb, dumpOf("B"));
+    fs.writeFileSync(other, playwrightError); // not a dump: left alone
+    // per-test attachment path
+    assert.equal(redactAttachmentDumps([{ path: fa }, { path: undefined }, { path: other }]), 1);
+    gone(fs.readFileSync(fa, "utf-8"));
+    assert.match(fs.readFileSync(fa, "utf-8"), /x-vercel-protection-bypass: \[REDACTED\]/);
+    assert.match(fs.readFileSync(fa, "utf-8"), /# Error details/); // structure kept
+    // sweep finds the one not seen as an attachment
+    assert.equal(redactErrorDumps(dir), 1);
+    gone(fs.readFileSync(fb, "utf-8"));
+    assert.ok(fs.readFileSync(other, "utf-8").includes(SECRET));
+    assert.equal(redactErrorDumps(dir), 0, "idempotent");
+    assert.equal(redactFileInPlace(path.join(dir, "missing.md")), false, "a missing file never throws");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
