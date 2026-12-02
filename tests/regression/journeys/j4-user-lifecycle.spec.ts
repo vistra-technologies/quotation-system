@@ -222,7 +222,8 @@ test("J4: user lifecycle — create → sign in → role change → deactivate �
         const kept = await getProject(as.admin, c, projectId);
         expect(kept).toMatchObject({ createdByUserId: null, createdBy: null, createdByName: "RGR Journey" });
         await ap.goto(orgTarget(run, `/projects?search=${encodeURIComponent(name)}`));
-        await expect(ap.getByText("RGR Journey (removed)")).toBeVisible({ timeout: 20_000 });
+        // this run's row only, and a role locator (skips the hidden `div#S:n` copy React streams for a Suspense boundary)
+        await expect(ap.getByRole("row").filter({ hasText: name }).getByRole("cell", { name: "RGR Journey (removed)" })).toBeVisible({ timeout: 20_000 });
         // the list re-renders after the server action's refresh, which under parallel load can take longer than the
         // default 5 s (seen once in the final-review proof run: API already 404, row still listed at 5 s)
         await expect(ap.getByText(username)).toHaveCount(0, { timeout: 20_000 });

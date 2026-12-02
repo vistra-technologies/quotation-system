@@ -135,7 +135,7 @@ test("J1: inquiry → edit → convert → Configuration → Design canvas → S
     let partitionId = "";
     await test.step("design canvas", async () => {
       await page.goto(orgTarget(run, `/projects/${projectId}/design`));
-      await expect(page.getByText("No floors added yet.")).toBeVisible();
+      await expect(page.getByText("No floors added yet.").filter({ visible: true })).toBeVisible(); // not the hidden streamed copy
       // floor
       const addFloor = page.getByTitle("Add floor", { exact: true });
       await expect.poll(() => isHydrated(addFloor)).toBe(true);
@@ -228,7 +228,8 @@ test("J1: inquiry → edit → convert → Configuration → Design canvas → S
 
     // ── 7. Summary page = the calculation ─────────────────────────────────────
     const expectSummaryMatches = async (k: Calculation) => {
-      await expect(page.getByText("Export PDF")).toBeVisible();
+      // role locators skip the hidden `div#S:n` copy React streams for a Suspense boundary until its $RC swap runs
+      await expect(page.getByRole("button", { name: "Export PDF" })).toBeVisible();
       for (const line of k.materialList) {
         const row = page.getByRole("row").filter({ has: page.getByRole("cell", { name: line.code, exact: true }) });
         await expect(row, line.code).toHaveCount(1);

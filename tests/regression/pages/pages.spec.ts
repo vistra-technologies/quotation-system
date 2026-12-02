@@ -851,7 +851,8 @@ test.describe("wizard pills: Summary/Quotation lock until Submit Design, re-lock
       );
       const b4 = reqs.length;
       await page.goto(orgTarget(run, `/projects/${w.projectId}/design?partition=${partB}`));
-      await expect(page.getByTestId("partition-open-overlay")).toBeVisible();
+      // visible only: React streams a hidden `div#S:n` copy of a Suspense boundary until its $RC swap runs
+      await expect(page.getByTestId("partition-open-overlay").filter({ visible: true })).toBeVisible();
       gateP.release();
       await expect(back).toBeVisible();
       await expect(page.getByTestId("partition-open-overlay")).toHaveCount(0);
