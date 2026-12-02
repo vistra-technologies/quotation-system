@@ -14,6 +14,7 @@ import type { APIRequestContext, APIResponse } from "@playwright/test";
 covers("GET /api/v1/orgs");
 covers("GET /api/v1/orgs/[orgSlug]/me");
 covers("PATCH /api/v1/orgs/[orgSlug]/me");
+covers("POST /api/v1/orgs/[orgSlug]/me/device-session");
 covers("GET /api/v1/orgs/[orgSlug]/stats");
 covers("GET /api/v1/permissions");
 
@@ -27,6 +28,8 @@ registerNegatives([
     path: () => "/me",
     body: (c) => ({ firstName: `${c.run.prefix}neg` }),
   },
+  // device recognition (hotfix 2026-12-02): any authenticated org member, no body
+  { key: "POST /api/v1/orgs/[orgSlug]/me/device-session", method: "POST", path: () => "/me/device-session" },
   { key: "GET /api/v1/orgs/[orgSlug]/stats", method: "GET", path: () => "/stats" },
   // global catalog: session + MANAGE_FEATURES, no org slug
   { key: "GET /api/v1/permissions", method: "GET", orgScoped: false, path: () => "/api/v1/permissions", permission: "MANAGE_FEATURES" },
@@ -341,5 +344,100 @@ test.describe("GET /api/v1/permissions", () => {
     for (const p of permissions) expect(Object.keys(p).sort()).toEqual(["code", "description", "id"]);
     const codes = permissions.map((p) => p.code as string);
     expect(codes).toEqual(expect.arrayContaining([...PERMISSION_CODES]));
+  });
+});
+
+/**
+ * Device recognition (hotfix 2026-12-02). Throwaway users (f.user, ledgered) on their own cookie jars. The
+ * device cookie is httpOnly and its name depends on the deployed COOKIE_PREFIX, so the tests read the name
+ * from the Set-Cookie of the call itself and never hard-code it. Sign-ins are rate-limited (3/10 s/IP).
+ */
+test.describe("POST /api/v1/orgs/[orgSlug]/me/device-session", () => {
+  const contexts: APIRequestContext[] = [];
+  test.afterEach(async () => {
+    while (contexts.length) await contexts.pop()!.dispose();
+  });
+  type Pw = { request: { newContext: (o: { baseURL?: string; extraHTTPHeaders: Record<string, string> }) => Promise<APIRequestContext> } };
+  const jar = async (playwright: Pw, baseURL: string | undefined) => {
+    const ctx = await playwright.request.newContext({ baseURL, extraHTTPHeaders: bypass() });
+    contexts.push(ctx);
+    return ctx;
+  };
+  const signedIn = async (ctx: APIRequestContext, slug: string, username: string) => {
+    const login = await signIn(ctx, slug, username, runPassword());
+    expect(login.status(), await login.text()).toBe(200);
+  };
+  const sessionIdOf = async (ctx: APIRequestContext, slug: string) => {
+    const r = await ctx.get(apiUrl(slug, "/api/auth/get-session"));
+    expect(r.status(), await r.text()).toBe(200);
+    return ((await r.json()) as { session: { id: string } }).session.id;
+  };
+  const call = async (ctx: APIRequestContext, url: (p: string) => string, headers?: Record<string, string>) => {
+    const r = await ctx.post(url("/me/device-session"), { headers });
+    expect(r.status(), await r.text()).toBe(200);
+    const line = r.headersArray().filter((h) => h.name.toLowerCase() === "set-cookie").map((h) => h.value).find((v) => /\.device=/.test(v));
+    expect(line, "sets the device cookie").toBeTruthy();
+    const attrs = line!.split(";").map((x) => x.trim().toLowerCase());
+    expect(attrs).toContain("httponly");
+    expect(attrs).toContain("samesite=lax");
+    return { body: (await r.json()) as { revokedPrevious: boolean }, cookieName: line!.split("=")[0], cookieValue: line!.split(";")[0].split("=").slice(1).join("=") };
+  };
+
+  test("the same browser's previous session is revoked silently; a second browser's session is left alone; the cookie holds the session id, not the token", async ({ f, url, run, playwright, baseURL }) => {
+    const u = await f.user("member");
+    const slug = run.testOrg.slug;
+
+    // browser 1, first sign-in: nothing to revoke, cookie = this session's id
+    const b1 = await jar(playwright, baseURL);
+    await signedIn(b1, slug, u.username);
+    const idA = await sessionIdOf(b1, slug);
+    const first = await call(b1, url);
+    expect(first.body).toEqual({ revokedPrevious: false });
+    expect(first.cookieValue).toBe(idA);
+    const staleCookie = (await b1.storageState()).cookies.filter((c) => /session_token$/.test(c.name)).map((c) => `${c.name}=${c.value}`).join("; ");
+    expect(staleCookie).not.toContain(idA); // the cookie value is never the token or the session id of the token cookie
+
+    // browser 2 (another PC): no device cookie, so nothing is revoked and browser 1's session survives
+    const b2 = await jar(playwright, baseURL);
+    await signedIn(b2, slug, u.username);
+    expect((await call(b2, url)).body).toEqual({ revokedPrevious: false });
+    expect((await b1.get(url("/me"))).status()).toBe(200);
+
+    // browser 1 signs in again: its own previous session (A) is revoked, browser 2's session is not
+    await signedIn(b1, slug, u.username);
+    const idB = await sessionIdOf(b1, slug);
+    expect(idB).not.toBe(idA);
+    const second = await call(b1, url);
+    expect(second.body).toEqual({ revokedPrevious: true });
+    expect(second.cookieValue).toBe(idB);
+    const staleCtx = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { ...bypass(), Cookie: staleCookie } });
+    contexts.push(staleCtx);
+    expect((await staleCtx.get(url("/me"))).status()).toBe(401);
+    expect((await b2.get(url("/me"))).status()).toBe(200);
+    expect((await b1.get(url("/me"))).status()).toBe(200);
+  });
+
+  test("a device cookie naming another user's session, a deleted session or garbage revokes nothing", async ({ f, url, run, playwright, baseURL }) => {
+    const owner = await f.user("member");
+    const other = await f.user("member");
+    const slug = run.testOrg.slug;
+    const ownerCtx = await jar(playwright, baseURL);
+    await signedIn(ownerCtx, slug, owner.username);
+    const ownerSessionId = await sessionIdOf(ownerCtx, slug);
+
+    const otherCtx = await jar(playwright, baseURL);
+    await signedIn(otherCtx, slug, other.username);
+    const name = (await call(otherCtx, url)).cookieName;
+
+    // explicit Cookie header (the other user's session cookie + a hostile device cookie), no jar involved
+    const sessionPart = (await otherCtx.storageState()).cookies.filter((c) => /session_token$/.test(c.name)).map((c) => `${c.name}=${c.value}`).join("; ");
+    for (const value of [ownerSessionId, "00000000-0000-4000-8000-000000000000", "garbage value", "x".repeat(300)]) {
+      const hostile = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { ...bypass(), Cookie: `${sessionPart}; ${name}=${value.replace(/[;\s]/g, "")}` } });
+      contexts.push(hostile);
+      const r = await call(hostile, url);
+      expect(r.body.revokedPrevious, value.slice(0, 20)).toBe(false);
+    }
+    // the owner's session survived every attempt
+    expect((await ownerCtx.get(url("/me"))).status()).toBe(200);
   });
 });

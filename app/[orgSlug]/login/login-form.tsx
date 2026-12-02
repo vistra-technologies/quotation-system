@@ -92,6 +92,10 @@ export function LoginForm({
   async function continueAfterSignIn() {
     if (SINGLE_SESSION_CONFIRM) {
       try {
+        // Hotfix 2026-12-02: the server revokes this browser's own previous session (found through its
+        // httpOnly device cookie) before we list, so only other browsers or PCs trigger the dialog.
+        // Failure here is ignored: the dialog then simply shows as before.
+        await fetch(`/api/v1/orgs/${orgSlug}/me/device-session`, { method: "POST" }).catch(() => undefined);
         const [current, list] = await Promise.all([
           authClient.getSession(),
           authClient.listSessions(),
