@@ -50,3 +50,19 @@ export function redact(text: string, secrets: string[] = []): string {
   s = s.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, `Bearer ${MASK}`);
   return s;
 }
+
+/** Playwright colours its error text; the ANSI codes sit in front of call-log header lines, so strip them before `redact`. */
+export const stripAnsi = (s: string): string => s.replace(/\[[0-9;]*m/g, "");
+
+/** The one entry point for any Playwright error text the suite prints or writes: strip colour codes, then redact. */
+export function redactOutput(text: string, env: Record<string, string | undefined> = process.env): string {
+  return redact(stripAnsi(text), secretsFromEnv(env));
+}
+
+/** Deep copy with `redactOutput` applied to every string (a cleanup report holds Playwright error text in several fields). */
+export function redactDeep<T>(v: T, env: Record<string, string | undefined> = process.env): T {
+  if (typeof v === "string") return redactOutput(v, env) as unknown as T;
+  if (Array.isArray(v)) return v.map((x) => redactDeep(x, env)) as unknown as T;
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, env)])) as T;
+  return v;
+}

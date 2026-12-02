@@ -62,7 +62,7 @@ test("collector allow-list: only browser-aborted RSC, superseded navigations and
   assert.ok(!ok("request failed [fetch/HEAD] https://e2e-testorg.test.easeetool.com/projects net::ERR_FAILED")); // not ERR_ABORTED
   assert.ok(!ok("request failed [fetch/HEAD] https://evil.example/projects net::ERR_ABORTED")); // foreign host
   assert.ok(!ok("request failed [fetch/HEAD] https://other-org.test.easeetool.com/projects net::ERR_ABORTED")); // other org host
-  assert.ok(ok("request failed [fetch/HEAD/rsc] https://e2e-testorg.test.easeetool.com/projects net::ERR_ABORTED")); // an aborted RSC HEAD is covered by entry 1
+  assert.ok(!ok("request failed [fetch/rsc/HEAD] https://e2e-testorg.test.easeetool.com/projects net::ERR_ABORTED")); // never built by the app; entry 1 wants the kind to END in rsc
   assert.ok(!ok("HTTP 503 https://e2e-testorg.test.easeetool.com/projects")); // any 5xx
   assert.ok(!ok("request failed [fetch/POST] https://e2e-testorg.test.easeetool.com/ net::ERR_ABORTED"));
   assert.ok(!ok("console.error: Failed to load resource: the server responded with a status of 500 ()"));
@@ -80,5 +80,11 @@ test("collector hosts follow PLAYWRIGHT_BASE_URL (path-mode preview)", () => wit
   assert.deepEqual(suiteHosts(), ["quotation-system-git-x.vercel.app", "e2e-testorg.quotation-system-git-x.vercel.app"]);
   const ok = (p: string) => ALLOWED.some((a) => a.match(p));
   assert.ok(ok("request failed [fetch/OPTIONS] https://quotation-system-git-x.vercel.app/e2e-testorg/dashboard net::ERR_ABORTED"));
+  // the captured shape (Stage 39 Batch 1): the toolbar's HEAD probe of the current page, path mode on the branch alias
+  assert.ok(ok("request failed [fetch/HEAD] https://quotation-system-git-x.vercel.app/e2e-testorg/dashboard net::ERR_ABORTED"));
+  assert.ok(ok("request failed [fetch/HEAD] https://quotation-system-git-x.vercel.app/e2e-testorg/projects/0f7ee3ee-1ac5-41b1-9adc-94e1d139b45f/summary net::ERR_ABORTED"));
+  assert.ok(!ok("request failed [fetch/HEAD] https://quotation-system-git-x.vercel.app/api/v1/orgs/e2e-testorg/me net::ERR_ABORTED"));
+  assert.ok(!ok("request failed [fetch/HEAD] https://quotation-system-git-x.vercel.app/e2e-testorg/dashboard net::ERR_FAILED"));
+  assert.ok(!ok("request failed [fetch/HEAD] https://quotation-system-git-y.vercel.app/e2e-testorg/dashboard net::ERR_ABORTED"));
   assert.ok(!ok("request failed [fetch/OPTIONS] https://e2e-testorg.test.easeetool.com/dashboard net::ERR_ABORTED"));
 }));

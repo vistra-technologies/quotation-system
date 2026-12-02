@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Reporter, FullResult, Suite, TestCase, TestResult } from "@playwright/test/reporter";
 import { buildSummary, type Row } from "./summary";
-import { redact, secretsFromEnv } from "./redact";
+import { redact, secretsFromEnv, stripAnsi } from "./redact";
 import { toRow, mergeResults, type ResultRow, type ResultsFile } from "./assemble";
 
 const RUN_DIR = path.resolve(__dirname, "..", "..", "..", ".engineering", "regression");
@@ -14,7 +14,6 @@ export const LATEST_RUN_FILE = path.join(RUN_DIR, "latest-run.json");
 function readJson(file: string): unknown {
   try { return JSON.parse(fs.readFileSync(file, "utf-8")); } catch { return null; }
 }
-const stripAnsi = (s: string) => s.replace(/\u001b\[[0-9;]*m/g, "");
 const rel = (runDir: string, abs: string | undefined) => (abs ? path.relative(runDir, abs).split(path.sep).join("/") : undefined);
 
 /** By-feature-area summary + the cleanup-status block for THIS run only (no newest-on-disk fallback). */

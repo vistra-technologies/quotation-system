@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { redactOutput } from "./report/redact";
 import { chromium } from "@playwright/test";
 import { requireEnv, TEST_ORG, RUN_DIR, LEDGER_FILE, LOCK_FILE, RUN_PASSWORD_ENV, RUN_ID_ENV } from "./env";
 import { acquireRunLock, releaseRunLock } from "./fixtures/run-lock";
@@ -251,11 +252,11 @@ async function setup(env: ReturnType<typeof requireEnv>, runId: string) {
   } catch (err) {
     // Setup failed half-way: tear down what was created now rather than waiting for the next run.
     const limitFailure = await restoreTestOrgLimit(sa, testOrg!.id); // no-op if the raise never happened
-    if (limitFailure) console.error(`[regression] ${limitFailure} (the next run's setup keeps the recorded original)`);
+    if (limitFailure) console.error(`[regression] ${redactOutput(limitFailure)} (the next run's setup keeps the recorded original)`);
     const { errors } = await created.drainLedger(ledger, ledger.inDeleteOrder().filter((e) => e.label.startsWith(prefix)));
     await created.dispose();
     fs.rmSync(storageDir, { recursive: true, force: true }); // storage states hold session cookies
-    if (errors.length) console.error(`[regression] setup rollback left rows behind (next run's orphan recovery retries):\n  ${errors.join("\n  ")}`);
+    if (errors.length) console.error(`[regression] setup rollback left rows behind (next run's orphan recovery retries):\n  ${errors.map((e) => redactOutput(e)).join("\n  ")}`);
     throw err;
   }
   await created.dispose();

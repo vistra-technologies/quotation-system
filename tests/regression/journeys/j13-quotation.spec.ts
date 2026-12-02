@@ -81,8 +81,10 @@ test("J13: submitted design -> Create quotation -> edit inputs -> Refresh -> PDF
     const rc = await as.admin.post(T(c, `/projects/${projectId}/recompute`));
     expect(rc.status(), await rc.text()).toBe(200);
     await page.goto(orgTarget(run, `/projects/${projectId}/quotation`));
-    await expect(page.getByTestId("quotation-banner-design")).toBeVisible();
-    const banner = page.getByTestId("quotation-banner-design").getByRole("button", { name: "Refresh" });
+    // `.filter({ visible: true })`: right after goto the hidden streamed Suspense copy (div#S:n[hidden]) also matches
+    const designBanner = page.getByTestId("quotation-banner-design").filter({ visible: true });
+    await expect(designBanner).toBeVisible();
+    const banner = designBanner.getByRole("button", { name: "Refresh" });
     await expect.poll(() => isHydrated(banner)).toBe(true);
     await banner.click();
     const dialog = page.getByRole("dialog");
@@ -91,7 +93,7 @@ test("J13: submitted design -> Create quotation -> edit inputs -> Refresh -> PDF
       dialog.getByRole("button", { name: "Refresh", exact: true }).click(),
     ]);
     expect(refreshed.status(), await refreshed.text()).toBe(200);
-    await expect(page.getByTestId("quotation-banner-design")).toHaveCount(0);
+    await expect(designBanner).toHaveCount(0);
     const q3 = (await getJson<{ quotation: Q }>(as.admin, T(c, `/projects/${projectId}/quotation`))).quotation;
     expect(q3.designChanged).toBe(false);
     expect(q3.transport).toBe("500.00");

@@ -10,6 +10,7 @@ import { removeOwnStrays, type Stray } from "./fixtures/cleanup-rules";
 import { releaseRunLock, lockHolderPid, teardownRefusal } from "./fixtures/run-lock";
 import { globalStateFailuresFile, readGlobalStateFailures, stuckTemporaryTypeNames } from "./fixtures/global-state";
 import { restoreTestOrgLimit } from "./fixtures/test-org-limit";
+import { redactedCleanupReport, cleanupFailureMessage } from "./report/cleanup-output";
 import { regressionSnapshot, regressionSweep, regressionStripCodes } from "../e2e/db-helpers";
 
 /** R16: the orchestrator reads this to decide whether a retry is allowed (never after a cleanup failure). */
@@ -138,17 +139,19 @@ async function teardown(run: RunState) {
   const revertFailures: string[] = [...readGlobalStateFailures(stateFile), ...stuckNames, ...(limitRestoreFailure ? [limitRestoreFailure] : []), ...(stripFailure ? [stripFailure] : [])];
 
   const failed = errors.length > 0 || strays.length > 0 || delta.length > 0 || revertFailures.length > 0;
-  const report = {
+  // Playwright error text (an APIRequestContext call log carries the bypass header and cookies) must never reach
+  // cleanup.json or the thrown message raw: `report` is redacted once (colour codes stripped first) and both use it.
+  const report = redactedCleanupReport({
     runId: run.runId, cleanupFailed: failed, created, deleted, cleanupErrors: errors, strays,
     straysRemoved: strayRemoval.removed, straysRemoveErrors: strayRemoval.errors, straysLeftForOtherRuns: strayRemoval.leftForOthers,
     orgsCompared, delta, revertFailures,
-  };
+  });
   fs.writeFileSync(path.join(run.storageDir, "cleanup.json"), JSON.stringify(report, null, 2));
   console.log(`[regression] teardown: created ${created}, deleted ${deleted.length}, errors ${errors.length}, strays ${strays.length}${strays.length ? ` (removed ${strayRemoval.removed.length}, remove errors ${strayRemoval.errors.length})` : ""}, orgs compared ${orgsCompared}, delta ${delta.length}, revert failures ${revertFailures.length}`);
   // run.json and the storage states (session cookies) go; only cleanup.json stays (R18). Done even on a
   // failed cleanup: recovery never needs them (it works from the ledger + SA routes).
   deleteRunArtifacts(run);
   if (failed) {
-    throw new Error(`regression cleanup FAILED\n${JSON.stringify({ cleanupErrors: errors, strays, straysRemoved: strayRemoval.removed, straysRemoveErrors: strayRemoval.errors, delta, revertFailures }, null, 2)}`);
+    throw new Error(cleanupFailureMessage(report));
   }
 }

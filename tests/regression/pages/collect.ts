@@ -111,7 +111,7 @@ export function trackInFlight(page: Page): () => string[] {
     // and Chromium does not always report them as failed — stop tracking them.
     if (r.isNavigationRequest() && r.frame() === page.mainFrame()) pending.clear();
     // Vercel preview-toolbar traffic (allow-list entry 3) is not the app's and may stay open; not tracked.
-    if (r.method() === "OPTIONS" || new URL(r.url()).pathname.startsWith("/.well-known/vercel/")) return;
+    if (r.method() === "OPTIONS" || r.method() === "HEAD" || new URL(r.url()).pathname.startsWith("/.well-known/vercel/")) return;
     // Next.js <Link> prefetches (`Next-Router-Prefetch: 1`) are speculative, not the page's own calls; a
     // superseded one is cancelled without Chromium always reporting it, so it would never "finish". Their
     // failures are still collected (allow-list entry 1 only forgives ERR_ABORTED).

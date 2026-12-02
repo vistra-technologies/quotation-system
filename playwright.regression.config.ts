@@ -27,7 +27,7 @@ export default defineConfig({
   outputDir: process.env.RGR_OUTPUT_DIR || "test-results/regression",
   retries: 0, // flake policy: the orchestrator re-runs failures once at --workers=1
   timeout: 90_000,
-  reporter: [["list"], ["./tests/regression/report/reporter.ts"]],
+  reporter: [["./tests/regression/report/line-reporter.ts"], ["./tests/regression/report/reporter.ts"]],
   use: {
     baseURL,
     trace: "retain-on-failure",
