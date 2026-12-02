@@ -29,7 +29,7 @@ registerNegatives([
     body: (c) => ({ firstName: `${c.run.prefix}neg` }),
   },
   // device recognition (hotfix 2026-12-02): any authenticated org member, no body
-  { key: "POST /api/v1/orgs/[orgSlug]/me/device-session", method: "POST", path: () => "/me/device-session" },
+  { key: "POST /api/v1/orgs/[orgSlug]/me/device-session", method: "POST", path: () => "/me/device-session", malformedJson: false },
   { key: "GET /api/v1/orgs/[orgSlug]/stats", method: "GET", path: () => "/stats" },
   // global catalog: session + MANAGE_FEATURES, no org slug
   { key: "GET /api/v1/permissions", method: "GET", orgScoped: false, path: () => "/api/v1/permissions", permission: "MANAGE_FEATURES" },
@@ -391,7 +391,8 @@ test.describe("POST /api/v1/orgs/[orgSlug]/me/device-session", () => {
     const b1 = await jar(playwright, baseURL);
     await signedIn(b1, slug, u.username);
     const idA = await sessionIdOf(b1, slug);
-    const first = await call(b1, url);
+    const origin = { Origin: trustedOrigin(slug, baseURL) };
+    const first = await call(b1, url, origin);
     expect(first.body).toEqual({ revokedPrevious: false });
     expect(first.cookieValue).toBe(idA);
     const staleCookie = (await b1.storageState()).cookies.filter((c) => /session_token$/.test(c.name)).map((c) => `${c.name}=${c.value}`).join("; ");
@@ -400,14 +401,14 @@ test.describe("POST /api/v1/orgs/[orgSlug]/me/device-session", () => {
     // browser 2 (another PC): no device cookie, so nothing is revoked and browser 1's session survives
     const b2 = await jar(playwright, baseURL);
     await signedIn(b2, slug, u.username);
-    expect((await call(b2, url)).body).toEqual({ revokedPrevious: false });
+    expect((await call(b2, url, origin)).body).toEqual({ revokedPrevious: false });
     expect((await b1.get(url("/me"))).status()).toBe(200);
 
     // browser 1 signs in again: its own previous session (A) is revoked, browser 2's session is not
     await signedIn(b1, slug, u.username);
     const idB = await sessionIdOf(b1, slug);
     expect(idB).not.toBe(idA);
-    const second = await call(b1, url);
+    const second = await call(b1, url, origin);
     expect(second.body).toEqual({ revokedPrevious: true });
     expect(second.cookieValue).toBe(idB);
     const staleCtx = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { ...bypass(), Cookie: staleCookie } });
@@ -427,7 +428,8 @@ test.describe("POST /api/v1/orgs/[orgSlug]/me/device-session", () => {
 
     const otherCtx = await jar(playwright, baseURL);
     await signedIn(otherCtx, slug, other.username);
-    const name = (await call(otherCtx, url)).cookieName;
+    const origin = { Origin: trustedOrigin(slug, baseURL) };
+    const name = (await call(otherCtx, url, origin)).cookieName;
 
     // explicit Cookie header (the other user's session cookie + a hostile device cookie), no jar involved
     const sessionPart = (await otherCtx.storageState()).cookies.filter((c) => /session_token$/.test(c.name)).map((c) => `${c.name}=${c.value}`).join("; ");
@@ -435,7 +437,7 @@ test.describe("POST /api/v1/orgs/[orgSlug]/me/device-session", () => {
       // header-safe values (no ';' or whitespace) sent verbatim; the last three fail the id regex / length cap
       const hostile = await playwright.request.newContext({ baseURL, extraHTTPHeaders: { ...bypass(), Cookie: `${sessionPart}; ${name}=${value}` } });
       contexts.push(hostile);
-      const r = await call(hostile, url);
+      const r = await call(hostile, url, origin);
       expect(r.body.revokedPrevious, value.slice(0, 20)).toBe(false);
     }
     // the owner's session survived every attempt
