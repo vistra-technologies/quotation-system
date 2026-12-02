@@ -229,7 +229,9 @@ export function resolveAndAggregate(
 
     // Step 2f: success: rounding applied ONCE here on the project total (Q-D16)
     // Stage 39 (Q-D37): each perRun line rounds up to whole packs by itself (overriding soldInWholePacks); the pool
-    // part keeps today's rule (one rounding on the pool sum). A pool sum of 0 or less adds nothing.
+    // part keeps today's rule (one rounding on the pool sum). For a whole-pack item a pool sum of 0 or less adds nothing;
+    // for an exact-quantity item (soldInWholePacks off) itemQuantity returns the exact ratio, so a negative pool sum
+    // reduces the total.
     let quantity = itemQuantity(poolRequirement, item.perUnitQuantity, item.soldInWholePacks, unit);
     for (const r of perRunReqs) quantity += itemQuantity(r, item.perUnitQuantity, true, unit);
     const slotArr = Array.from(slots);

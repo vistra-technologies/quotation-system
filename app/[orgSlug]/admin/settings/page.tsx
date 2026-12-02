@@ -23,8 +23,9 @@ export default async function OrganizationSettingsPage({ params }: { params: Pro
   if (res.status === 401) redirect(await orgHref(orgSlug, "/login"));
   if (res.status === 403) redirect(await orgHref(orgSlug, "/dashboard"));
 
-  const body = res.ok ? ((await res.json().catch(() => null)) as { defaultCurrency?: unknown } | null) : null;
-  if (!body || !isSupportedCurrency(body.defaultCurrency)) {
+  const body = res.ok ? ((await res.json().catch(() => null)) as { defaultCurrency?: unknown; minMarginPct?: unknown } | null) : null;
+  const minMarginPct = body?.minMarginPct ?? null;
+  if (!body || !isSupportedCurrency(body.defaultCurrency) || (minMarginPct !== null && typeof minMarginPct !== "string")) {
     return (
       <div>
         <h1 className="text-2xl font-extrabold tracking-tight text-text-heading">{t("pageTitle")}</h1>
@@ -35,5 +36,5 @@ export default async function OrganizationSettingsPage({ params }: { params: Pro
     );
   }
 
-  return <SettingsForm orgSlug={orgSlug} defaultCurrency={body.defaultCurrency} />;
+  return <SettingsForm orgSlug={orgSlug} defaultCurrency={body.defaultCurrency} minMarginPct={minMarginPct} />;
 }

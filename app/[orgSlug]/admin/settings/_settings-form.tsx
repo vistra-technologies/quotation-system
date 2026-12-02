@@ -7,11 +7,14 @@ import { SelectField } from "@/components/select-field";
 import { Toast, useToast } from "@/components/toast";
 import { apiErrorMessage } from "@/lib/api-error-message";
 import { SUPPORTED_CURRENCIES } from "@/lib/currency";
+import { parseMinMarginPct } from "@/lib/org-min-margin";
 
 /**
  * Organization Settings (Stage 38a, mockup B1 layout B, Q-D24): sections, each a card that is read-only with its own
- * Edit and Cancel / Save beside its fields. One "General" section with Default Currency for now. Save is disabled
- * until the value differs from the saved one; no confirm dialog; a saved toast; a 5xx shows the Reference code.
+ * Edit and Cancel / Save beside its fields. One "General" section with Default Currency and (Stage 39, mockup M1,
+ * layout A) Minimum Margin: one Edit opens both rows, one Save writes what changed. Save is disabled until a value
+ * differs from the saved one and while the margin is invalid (validated as typed, inline error); an empty margin saves
+ * NULL ("Not set"); no confirm dialog; a saved toast; a 5xx shows the Reference code.
  */
 
 const PENCIL = (
@@ -62,7 +65,15 @@ function Info({ label, text }: { label: string; text: string }) {
   );
 }
 
-export function SettingsForm({ orgSlug, defaultCurrency }: { orgSlug: string; defaultCurrency: string }) {
+export function SettingsForm({
+  orgSlug,
+  defaultCurrency,
+  minMarginPct,
+}: {
+  orgSlug: string;
+  defaultCurrency: string;
+  minMarginPct: string | null;
+}) {
   const t = useTranslations("orgSettings");
   const tc = useTranslations("externalCompanies");
   const router = useRouter();
@@ -70,41 +81,60 @@ export function SettingsForm({ orgSlug, defaultCurrency }: { orgSlug: string; de
 
   const [saved, setSaved] = useState(defaultCurrency);
   const [draft, setDraft] = useState(defaultCurrency);
+  const [savedMargin, setSavedMargin] = useState<string | null>(minMarginPct);
+  const [draftMargin, setDraftMargin] = useState(minMarginPct ?? "");
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const label = (c: string) => tc(`currency${c}` as Parameters<typeof tc>[0]);
-  const dirty = draft !== saved;
+  // Empty input means "Not set" (NULL); anything else goes through the shared validator, as typed.
+  const parsedMargin = parseMinMarginPct(draftMargin.trim() === "" ? null : draftMargin);
+  const marginError = parsedMargin.ok
+    ? null
+    : parsedMargin.error === "decimals"
+      ? t("minMarginDecimalsError")
+      : t("minMarginRangeError");
+  const marginChanged = parsedMargin.ok && parsedMargin.value !== savedMargin;
+  const dirty = draft !== saved || marginChanged;
 
   function startEdit() {
     setDraft(saved);
+    setDraftMargin(savedMargin ?? "");
     setError(null);
     setEditing(true);
   }
   function cancel() {
     setDraft(saved);
+    setDraftMargin(savedMargin ?? "");
     setError(null);
     setEditing(false);
   }
   async function save() {
-    if (!dirty || saving) return;
+    if (!dirty || saving || !parsedMargin.ok) return;
     setSaving(true);
     setError(null);
     try {
       const res = await fetch(`/api/v1/orgs/${orgSlug}/settings`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ defaultCurrency: draft }),
+        body: JSON.stringify({
+          ...(draft !== saved ? { defaultCurrency: draft } : {}),
+          ...(marginChanged ? { minMarginPct: parsedMargin.value } : {}),
+        }),
       });
       const body: unknown = await res.json().catch(() => null);
       if (!res.ok) {
         setError(apiErrorMessage(body, t("saveFailed")));
         return;
       }
-      const next = (body as { defaultCurrency?: string } | null)?.defaultCurrency ?? draft;
+      const result = body as { defaultCurrency?: string; minMarginPct?: string | null } | null;
+      const next = result?.defaultCurrency ?? draft;
+      const nextMargin = result && "minMarginPct" in result ? (result.minMarginPct ?? null) : parsedMargin.value;
       setSaved(next);
       setDraft(next);
+      setSavedMargin(nextMargin);
+      setDraftMargin(nextMargin ?? "");
       setEditing(false);
       toast.show(t("saved"));
       // The org layout reads the default currency for Quick Estimate once per navigation: refresh it.
@@ -130,7 +160,7 @@ export function SettingsForm({ orgSlug, defaultCurrency }: { orgSlug: string; de
                 <button type="button" disabled={saving} onClick={cancel} className={BTN_S}>
                   {t("cancel")}
                 </button>
-                <button type="button" disabled={saving || !dirty} onClick={save} className={BTN_P}>
+                <button type="button" disabled={saving || !dirty || !parsedMargin.ok} onClick={save} className={BTN_P}>
                   {saving ? (
                     <>
                       {SPIN}
@@ -158,7 +188,7 @@ export function SettingsForm({ orgSlug, defaultCurrency }: { orgSlug: string; de
           ) : null}
           <div className="divide-y divide-border">
             <div className="grid grid-cols-[260px_minmax(0,1fr)]">
-              <div className="flex items-center gap-1.5 rounded-bl-[13px] border-r border-border bg-bg-card px-5 py-4">
+              <div className="flex items-center gap-1.5 border-r border-border bg-bg-card px-5 py-4">
                 <label id="lbl-currency" htmlFor="default-currency" className="text-sm font-bold text-text-heading">
                   {t("fieldDefaultCurrency")}
                 </label>
@@ -179,6 +209,52 @@ export function SettingsForm({ orgSlug, defaultCurrency }: { orgSlug: string; de
                   ) : (
                     <span data-testid="default-currency-value" className="text-sm font-semibold text-text-heading">
                       {label(saved)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-[260px_minmax(0,1fr)]">
+              <div className="flex items-center gap-1.5 rounded-bl-[13px] border-r border-border bg-bg-card px-5 py-4">
+                <label id="lbl-min-margin" htmlFor="min-margin" className="text-sm font-bold text-text-heading">
+                  {t("fieldMinMargin")}
+                </label>
+                <Info label={t("minMarginInfoLabel")} text={t("minMarginTip")} />
+              </div>
+              <div className={`flex min-w-0 items-center gap-3 px-5 ${editing ? "py-3" : "py-4"}`}>
+                <div className="min-w-0 flex-1">
+                  {editing ? (
+                    <div className="w-[170px]">
+                      <div className="flex">
+                        <input
+                          id="min-margin"
+                          value={draftMargin}
+                          onChange={(e) => setDraftMargin(e.target.value)}
+                          inputMode="decimal"
+                          autoComplete="off"
+                          aria-labelledby="lbl-min-margin"
+                          aria-invalid={marginError ? true : undefined}
+                          aria-describedby={marginError ? "min-margin-err" : undefined}
+                          disabled={saving}
+                          className={`h-[34px] w-full rounded-l-sm border px-2 text-right text-sm tabular-nums text-text-heading outline-none focus:border-primary focus:shadow-[0_0_0_2px_rgba(78,127,88,.15)] disabled:cursor-not-allowed disabled:opacity-50 ${marginError ? "border-danger-border bg-[#FFF5F5]" : "border-border bg-bg-white"}`}
+                        />
+                        <span className="flex h-[34px] w-11 shrink-0 items-center justify-center rounded-r-sm border border-l-0 border-border bg-bg-subtle text-[11.5px] font-bold text-text-muted">
+                          %
+                        </span>
+                      </div>
+                      {marginError ? (
+                        <p id="min-margin-err" role="alert" className="mt-1 w-max text-xs font-bold text-status-failed-text">
+                          {marginError}
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : savedMargin !== null ? (
+                    <span data-testid="min-margin-value" className="text-sm font-semibold tabular-nums text-text-heading">
+                      {savedMargin}%
+                    </span>
+                  ) : (
+                    <span data-testid="min-margin-value" className="text-sm italic text-text-muted">
+                      {t("notSet")}
                     </span>
                   )}
                 </div>

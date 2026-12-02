@@ -31,6 +31,8 @@ model Organization {
   userLimit         Int               @default(3)
   // Stage 38: default currency for new projects/inquiries/Quick Estimate when the user has no company currency.
   defaultCurrency   String            @default("INR")
+  // Stage 39 (Q-D39): minimum margin on selling price, percent 0 to 99.99, NULL = not set. A setting only: nothing reads it yet.
+  minMarginPct      Decimal?          @db.Decimal(5, 2)
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
   // Stage 2 relations

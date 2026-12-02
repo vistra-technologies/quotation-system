@@ -261,6 +261,17 @@ test.describe("throwaway org lifecycle: create → suspend → reactivate → su
       expect(r.status(), `${verb} product-pricing`).toBe(403);
       expect(await r.json(), `${verb} product-pricing`).toEqual(body);
     }
+    // Stage 39 (settings API AC2, closes the Stage 38 carried gap): the org settings routes refuse a suspended org
+    // (valid bodies, so only the gate can be what answers) and the org's margin stays unset.
+    const settings = orgApi(orgC.slug, "/settings");
+    for (const [verb, r] of [
+      ["GET", await admin.get(settings)],
+      ["PATCH defaultCurrency", await admin.patch(settings, { data: { defaultCurrency: "AED" } })],
+      ["PATCH minMarginPct", await admin.patch(settings, { data: { minMarginPct: 20 } })],
+    ] as const) {
+      expect(r.status(), `${verb} settings`).toBe(403);
+      expect(await r.json(), `${verb} settings`).toEqual(body);
+    }
     // The global permission catalog route has no orgSlug, so it checks suspension itself (Stage 29 fix round 1, was review-5 M-1; POST shares the helper, but the guard forbids global writes in tests).
     const perms = await admin.get(apiUrl(orgC.slug, "/api/v1/permissions"));
     expect(perms.status(), "GET /api/v1/permissions").toBe(403);
