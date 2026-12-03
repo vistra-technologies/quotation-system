@@ -190,24 +190,23 @@ test("J6: formula set author → assign → new version → assign → what pinn
         ledgerFormulaSet(sa, ledger, v4);
         expect(v4).toMatchObject({ name, version: 4, locked: false });
         const body4 = structuredClone(v4.body) as Body;
-        const perRun = (id: string, q: string): Body["formulas"][number] => ({ id, quantity: q, aggregation: "perRun" });
-        const pool = (id: string, q: string): Body["formulas"][number] => ({ id, quantity: q });
         // Replace profileL and profileI with their four sub-formulas each; update gasket and seal.
+        // Spread the original formula to preserve slot/grain/unit/materialCode; override id/quantity/aggregation.
         const v4Formulas: Body["formulas"] = [];
         for (const f of body4.formulas) {
           if (f.id === "profileL") {
             v4Formulas.push(
-              pool("profileLBottom", "(partition.widthMm - partition.doorWidthMm) / 1000"),
-              perRun("profileLLeftWallEdge", "partition.heightMm * partition.leftWallLike / 1000"),
-              perRun("profileLRightWallEdge", "partition.heightMm * partition.rightWallLike / 1000"),
-              perRun("profileLRightGlassCorner", "partition.heightMm * partition.rightDegree / 1000"),
+              { ...f, id: "profileLBottom", quantity: "(partition.widthMm - partition.doorWidthMm) / 1000" },
+              { ...f, id: "profileLLeftWallEdge", quantity: "partition.heightMm * partition.leftWallLike / 1000", aggregation: "perRun" },
+              { ...f, id: "profileLRightWallEdge", quantity: "partition.heightMm * partition.rightWallLike / 1000", aggregation: "perRun" },
+              { ...f, id: "profileLRightGlassCorner", quantity: "partition.heightMm * partition.rightDegree / 1000", aggregation: "perRun" },
             );
           } else if (f.id === "profileI") {
             v4Formulas.push(
-              pool("profileIBottom", "(partition.widthMm - partition.doorWidthMm) / 1000"),
-              perRun("profileILeftWallEdge", "partition.heightMm * partition.leftWallLike / 1000"),
-              perRun("profileIRightWallEdge", "partition.heightMm * partition.rightWallLike / 1000"),
-              perRun("profileIRightGlassCorner", "partition.heightMm * partition.rightDegree / 1000"),
+              { ...f, id: "profileIBottom", quantity: "(partition.widthMm - partition.doorWidthMm) / 1000" },
+              { ...f, id: "profileILeftWallEdge", quantity: "partition.heightMm * partition.leftWallLike / 1000", aggregation: "perRun" },
+              { ...f, id: "profileIRightWallEdge", quantity: "partition.heightMm * partition.rightWallLike / 1000", aggregation: "perRun" },
+              { ...f, id: "profileIRightGlassCorner", quantity: "partition.heightMm * partition.rightDegree / 1000", aggregation: "perRun" },
             );
           } else if (f.id === "acousticGasket") {
             v4Formulas.push({ ...f, quantity: "2*calc.profileU + 2*(partition.widthMm + partition.heightMm*(partition.leftWallLike + partition.rightWallLike + partition.rightDegree) - partition.doorWidthMm) / 1000" });
