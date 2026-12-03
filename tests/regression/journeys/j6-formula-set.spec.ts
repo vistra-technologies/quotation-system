@@ -27,7 +27,7 @@ const V2_QUANTITY = "(partition.widthMm + partition.heightMm*(partition.leftWall
 const V1_EXPECT = { profileL: 10, whiteSeal: 14 }; // "v1 baseline: transom door leaves L/I untouched"
 const V2_EXPECT = { profileL: 9.1, profileI: 9.1, profileU: 4, whiteSeal: 13.1, acousticGasket: 26.2 };
 
-type Body = { formulas: Array<{ id: string; quantity: string }> } & Record<string, unknown>;
+type Body = { formulas: Array<{ id: string; quantity: string; aggregation?: string }> } & Record<string, unknown>;
 
 test("J6: formula set author → assign → new version → assign → what pinned / re-pinned / new projects compute → revert", async ({ sa, run, ledger, playwright, baseURL }) => {
   test.setTimeout(420_000);
@@ -46,6 +46,7 @@ test("J6: formula set author → assign → new version → assign → what pinn
   const ctx = await playwright.request.newContext({ baseURL, extraHTTPHeaders: process.env.VERCEL_AUTOMATION_BYPASS_SECRET ? { "x-vercel-protection-bypass": process.env.VERCEL_AUTOMATION_BYPASS_SECRET } : {} });
   let v2: FormulaSetDetail | undefined;
   let v3: FormulaSetDetail | undefined;
+  let v4: FormulaSetDetail | undefined;
   try {
     expect((await signIn(ctx, org.slug, "admin", runPassword())).status()).toBe(200);
     const admin = new Guarded(ctx, createAllowance([org.slug], [org.id]));
@@ -179,6 +180,70 @@ test("J6: formula set author → assign → new version → assign → what pinn
         expect(k3.formulaSet).toEqual({ name, version: 3 });
         expectLines(k3.materialList, glass, { profileL: { requirement: 20, quantity: 8 }, profileI: { requirement: 20, quantity: 7 }, profileU: { requirement: 8, quantity: 3 } }, "v3 perRun");
         expect((await recompute(p3.project.id)).materialList, "Recompute keeps the perRun quantity").toEqual(k3.materialList);
+
+        // Hotfix AC8: v4 = v3 body with profileL/I replaced by the eight v7 bottom+edge formulas and
+        // acousticGasket/whiteSeal set to the v7 (numerically unchanged) inline expressions.
+        // The reported room: closed, [PLAIN, PLAIN, Bottom 4000x4000 (glass1200 door1300 glass1500), Left 3000x4000].
+        // Expected: L req 17.7 qty 8, I req 17.7 qty 8, gasket req 46.8, white seal req 23.4.
+        const rv4 = await sa.post(`${SA}/formula-sets/${v3!.id}/version`, { data: {} });
+        v4 = (await json<{ formulaSet: FormulaSetDetail }>(rv4, 201)).formulaSet;
+        ledgerFormulaSet(sa, ledger, v4);
+        expect(v4).toMatchObject({ name, version: 4, locked: false });
+        const body4 = structuredClone(v4.body) as Body;
+        const perRun = (id: string, q: string): Body["formulas"][number] => ({ id, quantity: q, aggregation: "perRun" });
+        const pool = (id: string, q: string): Body["formulas"][number] => ({ id, quantity: q });
+        // Replace profileL and profileI with their four sub-formulas each; update gasket and seal.
+        const v4Formulas: Body["formulas"] = [];
+        for (const f of body4.formulas) {
+          if (f.id === "profileL") {
+            v4Formulas.push(
+              pool("profileLBottom", "(partition.widthMm - partition.doorWidthMm) / 1000"),
+              perRun("profileLLeftWallEdge", "partition.heightMm * partition.leftWallLike / 1000"),
+              perRun("profileLRightWallEdge", "partition.heightMm * partition.rightWallLike / 1000"),
+              perRun("profileLRightGlassCorner", "partition.heightMm * partition.rightDegree / 1000"),
+            );
+          } else if (f.id === "profileI") {
+            v4Formulas.push(
+              pool("profileIBottom", "(partition.widthMm - partition.doorWidthMm) / 1000"),
+              perRun("profileILeftWallEdge", "partition.heightMm * partition.leftWallLike / 1000"),
+              perRun("profileIRightWallEdge", "partition.heightMm * partition.rightWallLike / 1000"),
+              perRun("profileIRightGlassCorner", "partition.heightMm * partition.rightDegree / 1000"),
+            );
+          } else if (f.id === "acousticGasket") {
+            v4Formulas.push({ ...f, quantity: "2*calc.profileU + 2*(partition.widthMm + partition.heightMm*(partition.leftWallLike + partition.rightWallLike + partition.rightDegree) - partition.doorWidthMm) / 1000" });
+          } else if (f.id === "whiteSeal") {
+            v4Formulas.push({ ...f, quantity: "calc.profileU + (partition.widthMm + partition.heightMm*(partition.leftWallLike + partition.rightWallLike + partition.rightDegree) - partition.doorWidthMm) / 1000" });
+          } else {
+            v4Formulas.push(f);
+          }
+        }
+        body4.formulas = v4Formulas;
+        await json(await sa.patch(`${SA}/formula-sets/${v4.id}`, { data: { body: body4 } }));
+        expect(await assign(v4.id)).toMatchObject({ activeFormulaSetId: v4.id, formulaSetLabel: `${name} v4` });
+
+        // Build the reported room: closed, [PLAIN, PLAIN, Bottom(4000x4000), Left(3000x4000)].
+        const p4 = await json<{ project: { id: string; formulaSetId: string } }>(await admin.post(B("/projects"), { data: { name: `${run.prefix}j6-p4`, currency: "AED", projectLocation: "Dubai UAE" } }), 201);
+        expect(p4.project.formulaSetId).toBe(v4.id);
+        const { partitionIds: p4Ids } = await buildRoom(admin, org.slug, run.prefix, p4.project.id, [PLAIN, PLAIN, wallOf(4000, 4000), wallOf(3000, 4000)]);
+        expect(p4Ids).toHaveLength(2);
+        const [bottomId, leftId] = p4Ids;
+        const gs4 = await addSelection(admin, org.slug, p4.project.id, "GLASS", `${run.prefix}J6 Glass 4`, glassCfg(glass));
+        const ds4 = await addSelection(admin, org.slug, p4.project.id, "DOOR", `${run.prefix}J6 Door 4`, doorCfg(door));
+        // Bottom Wall: glass 1200 mm, full-height door 1300 mm, glass 1500 mm (all 4000 mm high).
+        await json(await admin.patch(B(`/partitions/${bottomId}`), { data: { heightMm: 4000, design: designOf([[1200, [[4000, gs4]]], [1300, [[4000, ds4]]], [1500, [[4000, gs4]]]]) } }));
+        // Left Wall: all glass 3000 mm wide, 4000 mm high.
+        await json(await admin.patch(B(`/partitions/${leftId}`), { data: { heightMm: 4000, design: designOf([[3000, [[4000, gs4]]]]) } }));
+        // Submit Design: expect L req 17.7 qty 8, I req 17.7 qty 8, gasket 46.8, white seal 23.4.
+        const k4 = await submit(p4.project.id);
+        expect(k4.formulaSet).toEqual({ name, version: 4 });
+        expectLines(k4.materialList, glass, {
+          profileL: { requirement: 17.7, quantity: 8 },
+          profileI: { requirement: 17.7, quantity: 8 },
+          profileU: { requirement: 5.7, quantity: 2 },
+          acousticGasket: 46.8,
+          whiteSeal: 23.4,
+        }, "v4 vertical-only reported room");
+        expect((await recompute(p4.project.id)).materialList, "Recompute keeps the v4 quantities").toEqual(k4.materialList);
       },
       globalStateFailuresFile(run.storageDir),
     );
@@ -202,5 +267,7 @@ test("J6: formula set author → assign → new version → assign → what pinn
   ledger.remove(v2!.id);
   expect(await json(await sa.delete(`${SA}/formula-sets/${v3!.id}`))).toEqual({ id: v3!.id });
   ledger.remove(v3!.id);
+  expect(await json(await sa.delete(`${SA}/formula-sets/${v4!.id}`))).toEqual({ id: v4!.id });
+  ledger.remove(v4!.id);
   expect((await sa.get(`${SA}/formula-sets/${v2!.id}`)).status()).toBe(404);
 });

@@ -1166,3 +1166,194 @@ describe("v5 fixture worked example (perRun L and I)", () => {
     assert.ok(Math.abs(l - (widths + 4 * 2.7)) < 1e-9, `profileL ${l}`);
   });
 });
+
+// ─── Hotfix: v7 fixture (bottom pool + perRun corner edges) ──────────────────
+
+import cloisonsV7 from "./fixtures/cloisons_formula_set.v7.json";
+
+describe("v7 fixture: vertical only L and I per corner edge (hotfix-2026-12-03)", () => {
+  const body = cloisonsV7 as unknown as FormulaSetBody;
+  const snapBoth = makeSnapshot([{ id: "ct-glass", code: "GLASS" }, { id: "ct-door", code: "DOOR" }]);
+
+  /** All-glass partition design with a single section of the full wall width. */
+  const glassDesign = (w: number, h: number): unknown => ({
+    schemaVersion: 2,
+    sections: [{ widthMm: w, cells: [{ heightMm: h, selectionId: "sel-glass" }] }],
+  });
+
+  const inv = (perUnitQuantity: number): InventoryRow => ({
+    name: "Item", measurementUnit: "metres", perUnitQuantity, active: true, componentTypeId: null, soldInWholePacks: true,
+  });
+  const inventory = new Map<string, InventoryRow>([
+    ["U-LUF-01", inv(3)], ["I-LUF-01", inv(3)], ["L-LUF-01", inv(3)],
+    ["AGASK-001", inv(1)], ["WSEAL-001", inv(1)],
+  ]);
+  const cfg = glassConfig({ woodWedgeCode: "", lConnectorCode: "", degreeConnectorCode: "", doorConnectorCode: "", straightConnectorCode: "" });
+  // Minimal door config: only params the v7 GLASS formulas read; DOOR formulas run but their codes are blank.
+  const dCfg = doorConfig({ isDoubleLeaf: "No", handleCode: "", floorMachineCode: "", patchFittingCode: "", dropSealCode: "", cornerConnBigLeafCode: "", cornerConnSmallLeafCode: "" });
+  const selGlass = { id: "sel-glass", componentTypeId: "ct-glass", config: cfg };
+  const selDoor = { id: "sel-door", componentTypeId: "ct-door", config: dCfg };
+
+  function run(sides: RoomSide[], partitions: Array<{ id: string; widthMm: number; heightMm: number; design: unknown }>, extraSels: typeof selGlass[] = []) {
+    return buildMaterials({
+      formulaSetBody: body,
+      snapshot: snapBoth,
+      floors: [{ id: "f1", label: "Floor 1", rooms: [{ id: "r1", label: "Room 1", isClosed: true, sides, partitions: partitions.map((p, i) => ({ id: p.id, label: `Wall ${i + 1}`, widthMm: p.widthMm, heightMm: p.heightMm, design: p.design })) }] }],
+      selections: [selGlass, ...extraSels],
+    });
+  }
+
+  // AC1: v7 has 32 formulas; profileL/I absent; 8 replacement ids present; pooling flags correct.
+  test("AC1: v7 has 32 formulas; profileL and profileI are absent; the 8 replacement ids are present", () => {
+    const ids = (cloisonsV7 as { formulas: Array<{ id: string }> }).formulas.map((f) => f.id);
+    assert.equal(ids.length, 32, `expected 32, got ${ids.length}`);
+    assert.ok(!ids.includes("profileL"), "profileL must be removed in v7");
+    assert.ok(!ids.includes("profileI"), "profileI must be removed in v7");
+    for (const id of ["profileLBottom", "profileLLeftWallEdge", "profileLRightWallEdge", "profileLRightGlassCorner",
+      "profileIBottom", "profileILeftWallEdge", "profileIRightWallEdge", "profileIRightGlassCorner"]) {
+      assert.ok(ids.includes(id), `${id} must be present in v7`);
+    }
+  });
+
+  test("AC1: profileLBottom and profileIBottom carry no aggregation key (absent means pool)", () => {
+    const fById = (id: string) => (cloisonsV7 as { formulas: Array<Record<string, unknown>> }).formulas.find((f) => f["id"] === id);
+    assert.ok(!("aggregation" in (fById("profileLBottom") ?? {})), "profileLBottom must not have aggregation key");
+    assert.ok(!("aggregation" in (fById("profileIBottom") ?? {})), "profileIBottom must not have aggregation key");
+  });
+
+  // AC3: Reported room (closed; Bottom 4000x4000 glass1200 door1300 glass1500; Left 3000x4000 all glass).
+  // Flags: Bottom leftWallLike=1 rightDegree=1; Left rightWallLike=1.
+  // L/I pool: 2.7+3.0=5.7 m -> 2 sticks; perRun: 4+4+4=12 m -> 2+2+2 sticks; total 8 sticks, req 17.7.
+  // U: 5.7 m; gasket: 46.8 m; white seal: 23.4 m.
+  const bottomDesign: unknown = {
+    schemaVersion: 2,
+    sections: [
+      { widthMm: 1200, cells: [{ heightMm: 4000, selectionId: "sel-glass" }] },
+      { widthMm: 1300, cells: [{ heightMm: 4000, selectionId: "sel-door" }] },
+      { widthMm: 1500, cells: [{ heightMm: 4000, selectionId: "sel-glass" }] },
+    ],
+  };
+  const reported = buildMaterials({
+    formulaSetBody: body,
+    snapshot: snapBoth,
+    floors: [{ id: "f1", label: "Floor 1", rooms: [{ id: "r1", label: "Room 1", isClosed: true,
+      sides: [plainSide("s0"), plainSide("s1"), partitionSide("s2", "p-bottom"), partitionSide("s3", "p-left")],
+      partitions: [
+        { id: "p-bottom", label: "Bottom Wall", widthMm: 4000, heightMm: 4000, design: bottomDesign },
+        { id: "p-left", label: "Left Wall", widthMm: 3000, heightMm: 4000, design: glassDesign(3000, 4000) },
+      ],
+    }] }],
+    selections: [selGlass, selDoor],
+  });
+  const sumReq = (ids: string[]) => reported.rawLines.filter((l) => ids.includes(l.formulaId)).reduce((a, l) => a + l.requirement, 0);
+  const lIds = ["profileLBottom", "profileLLeftWallEdge", "profileLRightWallEdge", "profileLRightGlassCorner"];
+  const iIds = ["profileIBottom", "profileILeftWallEdge", "profileIRightWallEdge", "profileIRightGlassCorner"];
+
+  test("AC3: L requirement is 17.7 m (pool 5.7 + perRun 4+4+4)", () => {
+    assert.ok(Math.abs(sumReq(lIds) - 17.7) < 1e-9, `L req = ${sumReq(lIds)}`);
+  });
+
+  test("AC3: I requirement is 17.7 m", () => {
+    assert.ok(Math.abs(sumReq(iIds) - 17.7) < 1e-9, `I req = ${sumReq(iIds)}`);
+  });
+
+  test("AC3: U requirement is 5.7 m", () => {
+    assert.ok(Math.abs(sumReq(["profileU"]) - 5.7) < 1e-9, `U req = ${sumReq(["profileU"])}`);
+  });
+
+  test("AC3: through resolveAndAggregate: L sticks 8, I sticks 8, gasket 46.8 m, white seal 23.4 m", () => {
+    const c = new ProblemCollector();
+    const list = resolveAndAggregate(reported.rawLines, inventory, c, new Map(), new Map());
+    const by = (code: string) => list.find((l) => l.code === code);
+    assert.equal(by("L-LUF-01")?.quantity, 8, `L sticks = ${by("L-LUF-01")?.quantity}`);
+    assert.equal(by("I-LUF-01")?.quantity, 8, `I sticks = ${by("I-LUF-01")?.quantity}`);
+    assert.equal(by("U-LUF-01")?.quantity, 2, `U sticks = ${by("U-LUF-01")?.quantity}`);
+    assert.ok(Math.abs((by("AGASK-001")?.requirement ?? 0) - 46.8) < 1e-9, `gasket = ${by("AGASK-001")?.requirement}`);
+    assert.ok(Math.abs((by("WSEAL-001")?.requirement ?? 0) - 23.4) < 1e-9, `seal = ${by("WSEAL-001")?.requirement}`);
+  });
+
+  // AC4: Stage 39 four-sided room (H 2700, 4000/3000/4000/3000, no doors, all glass corners).
+  // Pool 14.0 m -> 5 sticks; perRun 4x2.7 m -> 4x1 sticks; total 9 sticks, req 24.8 m.
+  const closed4Sides = [partitionSide("s1", "p1"), partitionSide("s2", "p2"), partitionSide("s3", "p3"), partitionSide("s4", "p4")];
+  const closed4Partitions = [4000, 3000, 4000, 3000].map((w, i) => ({ id: `p${i + 1}`, widthMm: w, heightMm: 2700, design: glassDesign(w, 2700) }));
+  const result4 = run(closed4Sides, closed4Partitions);
+  const sum4 = (ids: string[]) => result4.rawLines.filter((l) => ids.includes(l.formulaId)).reduce((a, l) => a + l.requirement, 0);
+
+  test("AC4: four-sided room L requirement is 24.8 m", () => {
+    assert.ok(Math.abs(sum4(lIds) - 24.8) < 1e-9, `L req = ${sum4(lIds)}`);
+  });
+
+  test("AC4: four-sided room U requirement is 14.0 m", () => {
+    assert.ok(Math.abs(sum4(["profileU"]) - 14.0) < 1e-9, `U req = ${sum4(["profileU"])}`);
+  });
+
+  test("AC4: four-sided room through resolveAndAggregate: L sticks 9, I sticks 9, gasket 77.6 m, white seal 38.8 m", () => {
+    const c = new ProblemCollector();
+    const list = resolveAndAggregate(result4.rawLines, inventory, c, new Map(), new Map());
+    const by = (code: string) => list.find((l) => l.code === code);
+    assert.equal(by("L-LUF-01")?.quantity, 9, `L sticks = ${by("L-LUF-01")?.quantity}`);
+    assert.equal(by("I-LUF-01")?.quantity, 9, `I sticks = ${by("I-LUF-01")?.quantity}`);
+    assert.ok(Math.abs((by("AGASK-001")?.requirement ?? 0) - 77.6) < 1e-9, `gasket = ${by("AGASK-001")?.requirement}`);
+    assert.ok(Math.abs((by("WSEAL-001")?.requirement ?? 0) - 38.8) < 1e-9, `seal = ${by("WSEAL-001")?.requirement}`);
+  });
+
+  // AC5: Per edge not per wall — single 4000x4000 all-glass wall between plain sides (leftWallLike=rightWallLike=1).
+  // L req 12.0, qty 6 (pool 4.0->2 sticks, leftEdge 4.0->2 sticks, rightEdge 4.0->2 sticks).
+  // Pooling all 12.0 m at once would give only 4 sticks.
+  test("AC5: per edge not per wall: single all-glass wall between plains gives L req 12.0, qty 6", () => {
+    const sides = [plainSide("s0"), partitionSide("s1", "p1"), plainSide("s2")];
+    const r = run(sides, [{ id: "p1", widthMm: 4000, heightMm: 4000, design: glassDesign(4000, 4000) }]);
+    const req = r.rawLines.filter((l) => lIds.includes(l.formulaId)).reduce((a, l) => a + l.requirement, 0);
+    assert.ok(Math.abs(req - 12.0) < 1e-9, `L req = ${req}`);
+    const c = new ProblemCollector();
+    const list = resolveAndAggregate(r.rawLines, inventory, c, new Map(), new Map());
+    assert.equal(list.find((l) => l.code === "L-LUF-01")?.quantity, 6, `L sticks = ${list.find((l) => l.code === "L-LUF-01")?.quantity}`);
+  });
+
+  // AC6: Door end gives 0 vertical edge.
+  // A glass+door wall [glass 2700mm, full-height door 1300mm] between plain sides:
+  //   rightEndIsDoor=1 -> rightWallLike=0 (endFlags: "if (endIsDoor) return wallLike=0").
+  //   leftWallLike=1 (glass at left, plain on left side).
+  // Expected: profileLRightWallEdge=0 (door-end gives 0); bottom 2.7, left edge 4.0; total req 6.7 m, qty 3.
+  // Note: the spec's example shows doorWidthMm=widthMm=4000 (all-door partition; req 4.0, qty 2) which
+  // requires no glass cells and so GLASS formulas would not run. The testable engine case uses a glass+door
+  // design; the core AC6 behavior (door-end gives 0 for the right vertical edge) is verified here.
+  test("AC6: door end gives 0 vertical edge: door at right end zeros rightWallLike, right edge L contribution is 0", () => {
+    const sides = [plainSide("s0"), partitionSide("s1", "p1"), plainSide("s2")];
+    const doorEndDesign: unknown = {
+      schemaVersion: 2,
+      sections: [
+        { widthMm: 2700, cells: [{ heightMm: 4000, selectionId: "sel-glass" }] },
+        { widthMm: 1300, cells: [{ heightMm: 4000, selectionId: "sel-door" }] },
+      ],
+    };
+    const r = buildMaterials({
+      formulaSetBody: body, snapshot: snapBoth,
+      floors: [{ id: "f1", label: "Floor 1", rooms: [{ id: "r1", label: "Room 1", isClosed: true, sides, partitions: [{ id: "p1", label: "Wall 1", widthMm: 4000, heightMm: 4000, design: doorEndDesign }] }] }],
+      selections: [selGlass, selDoor],
+    });
+    // rightWallLike=0 (door-end), so profileLRightWallEdge=0 for all walls in this room
+    const rightEdge = r.rawLines.filter((l) => l.formulaId === "profileLRightWallEdge").reduce((a, l) => a + l.requirement, 0);
+    assert.equal(rightEdge, 0, `right wall edge L should be 0 for door-end partition, got ${rightEdge}`);
+    // bottom pool = (4000-1300)/1000 = 2.7; left wall edge perRun = 4.0; total req = 6.7
+    const req = r.rawLines.filter((l) => lIds.includes(l.formulaId)).reduce((a, l) => a + l.requirement, 0);
+    assert.ok(Math.abs(req - 6.7) < 1e-9, `L req = ${req}`);
+    const c = new ProblemCollector();
+    const list = resolveAndAggregate(r.rawLines, inventory, c, new Map(), new Map());
+    // sticks: pool ceil(2.7/3)=1 + perRun ceil(4.0/3)=2 = 3
+    assert.equal(list.find((l) => l.code === "L-LUF-01")?.quantity, 3, `L sticks = ${list.find((l) => l.code === "L-LUF-01")?.quantity}`);
+  });
+
+  // AC7: Blank l_profile reports exactly one MISSING_PARAM per wall, not four (dedup across 4 L formulas).
+  test("AC7: blank l_profile gives exactly one MISSING_PARAM per wall, not four", () => {
+    const cfgBlank = { ...cfg, l_profile: "" };
+    const sides = [plainSide("s0"), partitionSide("s1", "p1"), plainSide("s2")];
+    const r = buildMaterials({
+      formulaSetBody: body, snapshot: snapBoth,
+      floors: [{ id: "f1", label: "Floor 1", rooms: [{ id: "r1", label: "Room 1", isClosed: true, sides, partitions: [{ id: "p1", label: "Wall 1", widthMm: 4000, heightMm: 4000, design: glassDesign(4000, 4000) }] }] }],
+      selections: [{ id: "sel-glass", componentTypeId: "ct-glass", config: cfgBlank }],
+    });
+    const lParamProblems = r.collector.report().problems.filter((p) => p.locus?.fieldKey === "l_profile" && p.kind === "MISSING_PARAM");
+    assert.equal(lParamProblems.length, 1, `expected 1 MISSING_PARAM for l_profile, got ${lParamProblems.length}`);
+  });
+});
