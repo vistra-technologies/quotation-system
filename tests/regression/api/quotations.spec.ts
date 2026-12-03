@@ -255,7 +255,7 @@ test.describe("quotation: permissions and the edited-line gates (API AC7, AC7b, 
       restores.push((await priceItems(as.admin, url, codes, "AED")).restore);
       const q0 = await quotation(await as.distributor.post(qUrl(url, projectId)), 201);
       // Q-D34: an external user never receives the price floor (minPrice / allowAbove / defaultPrice), on create or GET
-      const noRange = ["amount", "code", "name", "perUnitQuantity", "quantity", "slot", "unit", "unitPrice"];
+      const noRange = ["amount", "code", "key", "name", "perUnitQuantity", "quantity", "slot", "source", "unit", "unitPrice"];
       for (const l of q0.lines) expect(Object.keys(l).sort(), l.code).toEqual(noRange);
       const dGet = await as.distributor.get(qUrl(url, projectId));
       expect(dGet.status()).toBe(200);
@@ -420,12 +420,12 @@ test.describe("quotation: money inputs (API AC7c)", () => {
       const lines = q0.lines.reduce((s, l) => s + cents(l.amount), 0);
 
       const q1 = await quotation(
-        await as.member.patch(qUrl(url, projectId), { data: { extraCharges: [{ label: "Transport", amount: "10.00" }, { label: "Other charges", amount: "5.50" }], discountType: "PERCENT", discount: "10", taxPercent: "18" } }),
+        await as.member.patch(qUrl(url, projectId), { data: { extraCharges: [{ label: "Transport", amount: "10.00" }, { label: "Installation", amount: "5.50" }], discountType: "PERCENT", discount: "10", taxPercent: "18" } }),
       );
       const subtotal = lines + 1000 + 550;
       const discount = pct(subtotal, 1000);
       const tax = pct(subtotal - discount, 1800);
-      expect(q1.extraCharges).toEqual([{ label: "Transport", amount: "10.00" }, { label: "Other charges", amount: "5.50" }]);
+      expect(q1.extraCharges).toEqual([{ label: "Transport", amount: "10.00" }, { label: "Installation", amount: "5.50" }]);
       expect([q1.discountType, q1.discount, q1.taxPercent]).toEqual(["PERCENT", "10.00", "18.00"]);
       expect(q1.totals).toEqual({
         linesTotal: fixed(lines), subtotal: fixed(subtotal), discountAmount: fixed(discount),
@@ -522,7 +522,7 @@ test.describe("Test Org price writers kept in this file", () => {
       const calc = await ok<{ missingPrices: { currency: string; items: { code: string }[] } }>(await as.admin.get(url(`/projects/${projectId}/calculation`)));
       expect(calc.missingPrices.items.map((i) => i.code)).toContain(codes[0]);
       const n = calc.missingPrices.items.length;
-      const text = `${n === 1 ? "1 item has" : `${n} items have`} no AED price; a quotation can't be made yet.`;
+      const text = `${n === 1 ? "1 item has" : `${n} items have`} no AED price; price ${n === 1 ? "it" : "them"} on the Quotation.`;
       for (const who of ["distributor", "admin"] as const) {
         const o = await openAs(browser, run, who);
         try {
@@ -886,40 +886,9 @@ test.describe("quotation page (UI)", () => {
     const gaps = await priceItems(as.admin, url, codes, "AED", [codes[0]]); // every code but the first
     const restores: Array<() => Promise<void>> = [gaps.restore];
     try {
-      // ── missing prices on create: the popup reads differently for staff and for an external user ──
-      // codes[0] is still unpriced here: both create attempts are refused (422) and write nothing.
-      for (const who of ["distributor", "admin"] as const) {
-        const o = await openAs(browser, run, who);
-        try {
-          await o.page.goto(orgTarget(run, `/projects/${projectId}/quotation`));
-          const create = o.page.getByRole("button", { name: "Create quotation" });
-          await expect(create).toBeEnabled();
-          await expect.poll(() => isHydrated(create)).toBe(true);
-          const [res] = await Promise.all([
-            o.page.waitForResponse((r) => r.request().method() === "POST" && /\/quotation$/.test(r.url())),
-            create.click(),
-          ]);
-          expect(res.status(), await res.text()).toBe(422);
-          const dlg = o.page.getByRole("dialog", { name: "Quotation can't be created" });
-          await expect(dlg).toBeVisible();
-          const row = dlg.getByTestId("problem-row");
-          await expect(row).toHaveCount(1);
-          await expect(row).toContainText("has no AED price");
-          await expect(row).toContainText(`Code: ${codes[0]}`);
-          if (who === "admin") {
-            await expect(dlg).toContainText("Fix your inventory");
-            await expect(dlg.getByRole("link", { name: "Go" })).toHaveAttribute("href", /\/admin\/inventory/);
-          } else {
-            await expect(dlg).toContainText("Missing prices");
-            await expect(dlg).toContainText("1 item has no AED price. Ask your admin to add it.");
-            await expect(dlg).not.toContainText("Fix your inventory");
-            await expect(dlg.getByRole("link", { name: "Go" })).toHaveCount(0);
-          }
-          expect(await countQuotations(projectId)).toBe(0); // nothing was written
-        } finally {
-          await o.ctx.close();
-        }
-      }
+      // ── Q-D49: missing-prices popup removed; create now succeeds with a null-priced line. ──
+      // The popup behavior was replaced by the Summary notice (AC3b) and the dedicated AC4 API test.
+      // No browser click here — the quotation must not exist yet for the "Create" section below.
 
       // ── M-3: an architect (no QUOTE) sees the no-access state, no Create ──
       const arch = await openAs(browser, run, "architect");
