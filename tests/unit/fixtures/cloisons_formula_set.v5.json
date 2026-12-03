@@ -260,21 +260,73 @@
       "materialCode": "{param.u_profile}"
     },
     {
-      "id": "profileL",
+      "id": "profileLBottom",
       "slot": "GLASS",
       "unit": "metres",
       "grain": "PARTITION",
-      "aggregation": "perRun",
-      "quantity": "(partition.widthMm + partition.heightMm*(partition.leftWallLike + partition.rightWallLike + partition.rightDegree) - partition.doorWidthMm) / 1000",
+      "quantity": "(partition.widthMm - partition.doorWidthMm) / 1000",
       "materialCode": "{param.l_profile}"
     },
     {
-      "id": "profileI",
+      "id": "profileLLeftWallEdge",
       "slot": "GLASS",
       "unit": "metres",
       "grain": "PARTITION",
       "aggregation": "perRun",
-      "quantity": "(partition.widthMm + partition.heightMm*(partition.leftWallLike + partition.rightWallLike + partition.rightDegree) - partition.doorWidthMm) / 1000",
+      "quantity": "partition.heightMm * partition.leftWallLike / 1000",
+      "materialCode": "{param.l_profile}"
+    },
+    {
+      "id": "profileLRightWallEdge",
+      "slot": "GLASS",
+      "unit": "metres",
+      "grain": "PARTITION",
+      "aggregation": "perRun",
+      "quantity": "partition.heightMm * partition.rightWallLike / 1000",
+      "materialCode": "{param.l_profile}"
+    },
+    {
+      "id": "profileLRightGlassCorner",
+      "slot": "GLASS",
+      "unit": "metres",
+      "grain": "PARTITION",
+      "aggregation": "perRun",
+      "quantity": "partition.heightMm * partition.rightDegree / 1000",
+      "materialCode": "{param.l_profile}"
+    },
+    {
+      "id": "profileIBottom",
+      "slot": "GLASS",
+      "unit": "metres",
+      "grain": "PARTITION",
+      "quantity": "(partition.widthMm - partition.doorWidthMm) / 1000",
+      "materialCode": "{param.i_profile}"
+    },
+    {
+      "id": "profileILeftWallEdge",
+      "slot": "GLASS",
+      "unit": "metres",
+      "grain": "PARTITION",
+      "aggregation": "perRun",
+      "quantity": "partition.heightMm * partition.leftWallLike / 1000",
+      "materialCode": "{param.i_profile}"
+    },
+    {
+      "id": "profileIRightWallEdge",
+      "slot": "GLASS",
+      "unit": "metres",
+      "grain": "PARTITION",
+      "aggregation": "perRun",
+      "quantity": "partition.heightMm * partition.rightWallLike / 1000",
+      "materialCode": "{param.i_profile}"
+    },
+    {
+      "id": "profileIRightGlassCorner",
+      "slot": "GLASS",
+      "unit": "metres",
+      "grain": "PARTITION",
+      "aggregation": "perRun",
+      "quantity": "partition.heightMm * partition.rightDegree / 1000",
       "materialCode": "{param.i_profile}"
     },
     {
@@ -282,7 +334,7 @@
       "slot": "GLASS",
       "unit": "metres",
       "grain": "PARTITION",
-      "quantity": "2*calc.profileU + calc.profileL + calc.profileI",
+      "quantity": "2*calc.profileU + 2*(partition.widthMm + partition.heightMm*(partition.leftWallLike + partition.rightWallLike + partition.rightDegree) - partition.doorWidthMm) / 1000",
       "materialCode": "{param.acousticGasketCode}"
     },
     {
@@ -290,7 +342,7 @@
       "slot": "GLASS",
       "unit": "metres",
       "grain": "PARTITION",
-      "quantity": "calc.profileU + calc.profileL",
+      "quantity": "calc.profileU + (partition.widthMm + partition.heightMm*(partition.leftWallLike + partition.rightWallLike + partition.rightDegree) - partition.doorWidthMm) / 1000",
       "materialCode": "{param.whiteSealCode}"
     },
     {

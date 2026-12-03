@@ -1093,86 +1093,16 @@ describe("Stage 35 rule 8 — HIDDEN_PARAM at PARTITION grain", () => {
   });
 });
 
-// ─── Stage 39 (Q-D38): v5 corner pair worked example (Unit AC3) ───────────────
+// ─── Hotfix 2026-12-03: v5 fixture (bottom pool + perRun corner edges) ──────────────────
+// Replaces the old v5 (profileL/profileI as single perRun formulas, never published).
+// New v5 splits each into 4 sub-formulas: bottom (pool) + 3 corner edges (perRun).
 
 import cloisonsV5 from "./fixtures/cloisons_formula_set.v5.json";
 import { resolveAndAggregate } from "../../lib/materials/resolve";
 import type { InventoryRow } from "../../lib/data/inventory";
 
-describe("v5 fixture worked example (perRun L and I)", () => {
+describe("v5 fixture: vertical only L and I per corner edge (hotfix-2026-12-03)", () => {
   const body = cloisonsV5 as unknown as FormulaSetBody;
-  const glassDesign = (w: number): unknown => ({
-    schemaVersion: 2,
-    sections: [{ widthMm: w, cells: [{ heightMm: 2700, selectionId: "sel-glass" }] }],
-  });
-  const inv = (perUnitQuantity: number): InventoryRow => ({
-    name: "Item", measurementUnit: "metres", perUnitQuantity, active: true, componentTypeId: null, soldInWholePacks: true,
-  });
-  const inventory = new Map<string, InventoryRow>([
-    ["U-LUF-01", inv(3)], ["I-LUF-01", inv(3)], ["L-LUF-01", inv(3)],
-    ["AGASK-001", inv(1)], ["WSEAL-001", inv(1)],
-  ]);
-  const cfg = glassConfig({ woodWedgeCode: "", lConnectorCode: "", degreeConnectorCode: "", doorConnectorCode: "", straightConnectorCode: "" });
-
-  function run(sides: RoomSide[], widths: number[]) {
-    const result = buildMaterials({
-      formulaSetBody: body,
-      snapshot: GLASS_SNAPSHOT,
-      floors: [{
-        id: "f1", label: "Floor 1",
-        rooms: [{
-          id: "r1", label: "Room 1", isClosed: true, sides,
-          partitions: widths.map((w, i) => ({ id: `p${i + 1}`, label: `Wall ${i + 1}`, widthMm: w, heightMm: 2700, design: glassDesign(w) })),
-        }],
-      }],
-      selections: [{ id: "sel-glass", componentTypeId: "ct-glass", config: cfg }],
-    });
-    return result;
-  }
-
-  const closed4 = [partitionSide("s1", "p1"), partitionSide("s2", "p2"), partitionSide("s3", "p3"), partitionSide("s4", "p4")];
-  const result4 = run(closed4, [4000, 3000, 4000, 3000]);
-  const sum = (id: string) => result4.rawLines.filter((l) => l.formulaId === id).reduce((a, l) => a + l.requirement, 0);
-
-  test("profileL and profileI are 24.8 m over 4 corner pairs (6.7 + 5.7 + 6.7 + 5.7)", () => {
-    assert.ok(Math.abs(sum("profileL") - 24.8) < 1e-9);
-    assert.ok(Math.abs(sum("profileI") - 24.8) < 1e-9);
-    assert.equal(sum("profileU"), 14);
-  });
-
-  test("lines carry the formula aggregation (profileL/I perRun, profileU pool)", () => {
-    const agg = (id: string) => [...new Set(result4.rawLines.filter((l) => l.formulaId === id).map((l) => l.aggregation))];
-    assert.deepEqual(agg("profileL"), ["perRun"]);
-    assert.deepEqual(agg("profileI"), ["perRun"]);
-    assert.deepEqual(agg("profileU"), ["pool"]);
-  });
-
-  test("through resolveAndAggregate: L sticks 10, gasket 77.6 m, white seal 38.8 m", () => {
-    const c = new ProblemCollector();
-    const list = resolveAndAggregate(result4.rawLines, inventory, c, new Map(), new Map());
-    const by = (code: string) => list.find((l) => l.code === code);
-    assert.equal(by("L-LUF-01")?.quantity, 10);
-    assert.equal(by("I-LUF-01")?.quantity, 10);
-    assert.equal(by("U-LUF-01")?.quantity, 5);
-    assert.ok(Math.abs((by("AGASK-001")?.requirement ?? 0) - 77.6) < 1e-9);
-    assert.ok(Math.abs((by("WSEAL-001")?.requirement ?? 0) - 38.8) < 1e-9);
-  });
-
-  test("3 glass partitions + one wall side give 4 height pairs", () => {
-    const sides = [plainSide("s0"), partitionSide("s1", "p1"), partitionSide("s2", "p2"), partitionSide("s3", "p3")];
-    const r = run(sides, [3000, 3000, 3000]);
-    const l = r.rawLines.filter((x) => x.formulaId === "profileL").reduce((a, x) => a + x.requirement, 0);
-    const widths = 9.0;
-    assert.ok(Math.abs(l - (widths + 4 * 2.7)) < 1e-9, `profileL ${l}`);
-  });
-});
-
-// ─── Hotfix: v6 fixture (bottom pool + perRun corner edges) ──────────────────
-
-import cloisonsV6 from "./fixtures/cloisons_formula_set.v6.json";
-
-describe("v6 fixture: vertical only L and I per corner edge (hotfix-2026-12-03)", () => {
-  const body = cloisonsV6 as unknown as FormulaSetBody;
   const snapBoth = makeSnapshot([{ id: "ct-glass", code: "GLASS" }, { id: "ct-door", code: "DOOR" }]);
 
   /** All-glass partition design with a single section of the full wall width. */
@@ -1203,9 +1133,9 @@ describe("v6 fixture: vertical only L and I per corner edge (hotfix-2026-12-03)"
     });
   }
 
-  // AC1: v6 has 32 formulas; profileL/I absent; 8 replacement ids present; pooling flags correct.
-  test("AC1: v6 has 32 formulas; profileL and profileI are absent; the 8 replacement ids are present", () => {
-    const ids = (cloisonsV6 as { formulas: Array<{ id: string }> }).formulas.map((f) => f.id);
+  // AC1: v5 has 32 formulas; profileL/I absent; 8 replacement ids present; pooling flags correct.
+  test("AC1: v5 has 32 formulas; profileL and profileI are absent; the 8 replacement ids are present", () => {
+    const ids = (cloisonsV5 as { formulas: Array<{ id: string }> }).formulas.map((f) => f.id);
     assert.equal(ids.length, 32, `expected 32, got ${ids.length}`);
     assert.ok(!ids.includes("profileL"), "profileL must be removed in v6");
     assert.ok(!ids.includes("profileI"), "profileI must be removed in v6");
@@ -1216,7 +1146,7 @@ describe("v6 fixture: vertical only L and I per corner edge (hotfix-2026-12-03)"
   });
 
   test("AC1: profileLBottom and profileIBottom carry no aggregation key (absent means pool)", () => {
-    const fById = (id: string) => (cloisonsV6 as { formulas: Array<Record<string, unknown>> }).formulas.find((f) => f["id"] === id);
+    const fById = (id: string) => (cloisonsV5 as { formulas: Array<Record<string, unknown>> }).formulas.find((f) => f["id"] === id);
     assert.ok(!("aggregation" in (fById("profileLBottom") ?? {})), "profileLBottom must not have aggregation key");
     assert.ok(!("aggregation" in (fById("profileIBottom") ?? {})), "profileIBottom must not have aggregation key");
   });
