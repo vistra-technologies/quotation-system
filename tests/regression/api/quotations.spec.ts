@@ -690,7 +690,7 @@ test.describe("quotation page (UI)", () => {
   });
 
   test("UI AC4 (38c), M-1: row popover edit shows the range only there, the Edited tag and per-line Reset, a distributor sees none of it, Prepared by is the quoting user's name", async ({ browser, run, f, as, url, ledger }) => {
-    test.setTimeout(480_000);
+    test.setTimeout(600_000);
     const projectId = await distributorWall(f, as, url, run, ledger);
     const codes = await materialCodes(as.admin, url, projectId);
     const { restore } = await priceItems(as.admin, url, codes, "AED");
@@ -780,6 +780,45 @@ test.describe("quotation page (UI)", () => {
         await expect(main.getByTestId("quotation-line-popover")).toBeVisible();
         await main.getByTestId("quotation-line-cancel").click();
         await expect(main.getByTestId("quotation-line-popover")).toHaveCount(0);
+
+        // Q-D54: within the same admin session, test a null-default priced line (no Edited tag + Reset to no price).
+        // Remove codes[0]'s AED price so the next Refresh gives it a null-priced line.
+        // The outer restore() cleans up inventory state; no separate restoreQ54 needed.
+        await priceItems(as.admin, url, codes, "AED", [codes[0]]);
+        await quotation(await as.admin.post(qUrl(url, projectId, "/refresh")), 200);
+        await page.goto(orgTarget(run, `/projects/${projectId}/quotation`));
+        const nullRow = rowOf(main, codes[0]);
+        // Before typing: "No price", no Edited tag, no Reset icon
+        await expect(nullRow).toContainText("No price");
+        await expect(nullRow.getByTestId("quotation-line-edited")).toHaveCount(0);
+        await expect(nullRow.getByTestId("quotation-line-reset")).toHaveCount(0);
+        // Type a price on the null-default line; Save succeeds
+        await nullRow.getByTestId("quotation-line-edit").click();
+        const pop2 = main.getByTestId("quotation-line-popover");
+        await expect(pop2).toBeVisible();
+        const priceInput = pop2.getByTestId("quotation-line-input");
+        await priceInput.fill("2500.00");
+        const save2 = pop2.getByTestId("quotation-line-save");
+        await expect(save2).toBeEnabled();
+        const [saveQ54] = await Promise.all([
+          page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().endsWith("/quotation/lines")),
+          save2.click(),
+        ]);
+        expect(saveQ54.status(), await saveQ54.text()).toBe(200);
+        // After typing: no Edited tag (Q-D54: defaultPrice === null), Reset icon present titled "Reset to no price"
+        await expect(nullRow.getByTestId("quotation-line-edited")).toHaveCount(0);
+        const resetQ54 = nullRow.getByTestId("quotation-line-reset");
+        await expect(resetQ54).toBeVisible();
+        await expect(resetQ54).toHaveAttribute("title", /no price/i);
+        // Reset returns line to null-priced
+        const [resetQ54Res] = await Promise.all([
+          page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().endsWith("/quotation/lines")),
+          resetQ54.click(),
+        ]);
+        expect(resetQ54Res.status(), await resetQ54Res.text()).toBe(200);
+        await expect(nullRow).toContainText("No price");
+        await expect(nullRow.getByTestId("quotation-line-reset")).toHaveCount(0);
+
         expect((await quotation(await as.admin.get(qUrl(url, projectId)))).anyLineEdited).toBe(false);
         // the only problems allowed are the two the M-2 stubbed 500 itself produces (the collector rightly flags a 5xx)
         const stubbed = (p: string) => (p.startsWith("HTTP 500 ") && p.endsWith("/quotation/lines")) || p === "console.error: Failed to load resource: the server responded with a status of 500 (Internal Server Error)";
@@ -970,68 +1009,4 @@ test.describe("quotation page (UI)", () => {
     }
   });
 
-  test("UI Q-D54: a no-default priced line shows Reset ('Reset to no price') but no Edited tag; Reset returns it to null", async ({ browser, run, f, as, url }) => {
-    test.setTimeout(360_000);
-    // submittedWall is faster than distributorWall (no external company needed for this check)
-    const projectId = await submittedWall(f, as, url);
-    const codes = await materialCodes(as.admin, url, projectId);
-    // Price all codes except codes[0] so the quotation has one null-priced line
-    const { restore } = await priceItems(as.admin, url, codes, "AED", [codes[0]]);
-    try {
-      const q0 = await quotation(await as.member.post(qUrl(url, projectId)), 201);
-      expect(q0.totals.incomplete, "pre-condition: quotation is incomplete").toBe(true);
-      const nullLine = q0.lines.find((l) => l.code === codes[0]);
-      expect(nullLine, `null-priced line for ${codes[0]}`).toBeTruthy();
-      expect(nullLine!.unitPrice).toBeNull();
-
-      const o = await openAs(browser, run, "admin");
-      try {
-        const page = o.page;
-        const main = page.getByRole("main");
-        await page.goto(orgTarget(run, `/projects/${projectId}/quotation`));
-        await expect(main.getByTestId("quotation-number")).toHaveText(q0.number);
-
-        const row = main.locator(`[data-testid="quotation-line"][data-code="${codes[0]}"]`);
-        // Before typing: null-priced line shows "No price"; no Edited tag, no Reset icon
-        await expect(row).toContainText("No price");
-        await expect(row.getByTestId("quotation-line-edited")).toHaveCount(0);
-        await expect(row.getByTestId("quotation-line-reset")).toHaveCount(0);
-
-        // Type a price on the null-default line
-        const pencil = row.getByTestId("quotation-line-edit");
-        await pencil.click();
-        const pop = main.getByTestId("quotation-line-popover");
-        await expect(pop).toBeVisible();
-        const input = pop.getByTestId("quotation-line-price-input");
-        await input.fill("2500.00");
-        const save = pop.getByRole("button", { name: "Save", exact: true });
-        await expect(save).toBeEnabled();
-        const [res] = await Promise.all([
-          page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().endsWith("/quotation/lines")),
-          save.click(),
-        ]);
-        expect(res.status(), await res.text()).toBe(200);
-
-        // Q-D54: after typing — Reset arrow present, NO Edited tag
-        await expect(row.getByTestId("quotation-line-edited")).toHaveCount(0);
-        const resetBtn = row.getByTestId("quotation-line-reset");
-        await expect(resetBtn).toBeVisible();
-        await expect(resetBtn).toHaveAttribute("title", /no price/i);
-
-        // Reset returns the line to null-priced
-        const [resetRes] = await Promise.all([
-          page.waitForResponse((r) => r.request().method() === "PATCH" && r.url().endsWith("/quotation/lines")),
-          resetBtn.click(),
-        ]);
-        expect(resetRes.status(), await resetRes.text()).toBe(200);
-        await expect(row).toContainText("No price");
-        await expect(row.getByTestId("quotation-line-edited")).toHaveCount(0);
-        await expect(row.getByTestId("quotation-line-reset")).toHaveCount(0);
-      } finally {
-        await o.ctx.close();
-      }
-    } finally {
-      await restore();
-    }
-  });
 });
