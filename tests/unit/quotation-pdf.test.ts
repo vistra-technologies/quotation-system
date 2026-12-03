@@ -29,8 +29,6 @@ const LABELS: QuotationPdfLabels = {
   packOf: (s, u) => `pack of ${s} ${u}`,
   packs: (n) => `${n} ${n === "1" ? "pack" : "packs"}`,
   linesTotal: "Lines total",
-  transport: "Transport",
-  otherCharges: "Other charges",
   subtotal: "Subtotal",
   discount: (p) => (p ? `Discount ${p}%` : "Discount"),
   tax: (p) => `Tax ${p}%`,
@@ -60,8 +58,10 @@ function line(i: number, over: Record<string, unknown> = {}) {
 function quotation(lines: ReturnType<typeof line>[], over: Partial<QuotationDto> = {}): QuotationDto {
   return {
     id: "q1", projectId: "p1", quotationNumber: 187, number: "QT-2026-0187", status: "DRAFT", currency: "INR", projectCurrency: "INR",
-    currencyDiffers: false, lines, transport: "18000.00", otherCharges: "4500.00", discountType: "PERCENT", discount: "5.00", taxPercent: "18.00",
-    totals: { linesTotal: "6625.00", subtotal: "29125.00", discountAmount: "1456.25", discountedAmount: "27668.75", taxAmount: "4980.38", grandTotal: "32649.13" },
+    currencyDiffers: false, lines,
+    extraCharges: [{ label: "Transport", amount: "18000.00" }, { label: "Installation", amount: "4500.00" }],
+    discountType: "PERCENT", discount: "5.00", taxPercent: "18.00",
+    totals: { linesTotal: "6625.00", subtotal: "29125.00", discountAmount: "1456.25", discountedAmount: "27668.75", taxAmount: "4980.38", grandTotal: "32649.13", incomplete: false, unpricedCount: 0 },
     anyLineEdited: false, designChanged: false, pricedAt: "2026-11-20T10:00:00.000Z", quantitiesAt: "2026-11-20T10:00:00.000Z",
     validUntil: "2026-12-20T10:00:00.000Z", discountAppliedAt: null, createdAt: "2026-11-20T10:00:00.000Z",
     ...over,
@@ -81,8 +81,11 @@ test("model: the header, band, Rate header, rows, totals in page order and the f
   assert.equal(m.sections[1].rows[0].qty, "11 packs");
   assert.equal(m.sections[1].rows[0].codeLine, "PS-1, pack of 3 m");
   assert.equal(m.sections[0].rows[0].rate, "2,650.00");
-  assert.deepEqual(m.totals.map((t) => t.label), ["Lines total", "Transport", "Other charges", "Subtotal", "Discount 5%", "Tax 18%", "Total"]);
+  // extraCharges rows replace Transport/Other charges; subtotal row is marked isSubtotal:true (Q-D41)
+  assert.deepEqual(m.totals.map((t) => t.label), ["Lines total", "Transport", "Installation", "Subtotal", "Discount 5%", "Tax 18%", "Total"]);
   assert.deepEqual(m.totals.map((t) => t.value), ["6,625.00", "+ 18,000.00", "+ 4,500.00", "29,125.00", "- 1,456.25", "+ 4,980.38", "INR 32,649.13"]);
+  assert.equal(m.totals[3].isSubtotal, true);
+  assert.equal(m.subtotalIndex, 3); // 1 linesTotal + 2 extra rows
   assert.equal(m.footerNumber, "QT-2026-0187");
   assert.equal(m.footerPage(2, 3), "Page 2 of 3");
 });
@@ -99,6 +102,13 @@ test("model: empty details are dropped, a fixed discount has no percent, no min 
   const text = JSON.stringify(m);
   for (const s of ["2400", "2,400", "minPrice", "defaultPrice", "allowAbove", "No upper limit"]) assert.ok(!text.includes(s), s);
   assert.ok(!Object.keys(m.sections[0].rows[0]).some((k) => /min|max|default|edit/i.test(k)));
+});
+
+test("model: throws when quotation is incomplete (Q-D53)", () => {
+  const q = quotation([line(1)], {
+    totals: { linesTotal: null, subtotal: null, discountAmount: null, discountedAmount: null, taxAmount: null, grandTotal: null, incomplete: true, unpricedCount: 1 },
+  });
+  assert.throws(() => buildQuotationPdf(q, CTX, LABELS));
 });
 
 test("model: no U+2013 / U+2014 survives, even from user-typed names (Q-D25)", () => {

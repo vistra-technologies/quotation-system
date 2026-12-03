@@ -1,14 +1,17 @@
 /**
- * Quotation page presentation helpers (Stage 38 Batch 4). PURE and client-safe: no Prisma, no React.
+ * Quotation page presentation helpers (Stage 38 Batch 4; updated Stage 40 Batch 1). PURE and client-safe: no
+ * Prisma, no React.
  * Money stays integer cents or a 2 dp string; nothing here does float math on money (lib/money.ts).
+ *
+ * Stage 40 (Q-D41): `ChargesForm` replaces `transport`/`otherCharges` with `extraCharges`.
  */
 import { centsToFixed, decimalToCents, parseMoneyToCents } from "@/lib/money";
 import { unitForQuantity, unitSymbol } from "@/lib/units";
 import { rebuildDoorKpis, SHARED_MATERIALS_TITLE } from "@/lib/summary/view";
 import type { Summary } from "@/lib/summary/types";
 import type { ConfigSnapshot } from "@/lib/config-snapshot";
-import type { QuotationLineView, QuotationView } from "./view";
-import type { DiscountType } from "./types";
+import type { QuotationLineView, QuotationView, ViewTotals } from "./view";
+import type { DiscountType, ExtraChargeRow } from "./types";
 import { checkLinePrice } from "./line-edit";
 
 /** The quotation as the page receives it over JSON (the view's `Date` fields are ISO strings). */
@@ -21,7 +24,8 @@ export type QuotationDto = Omit<QuotationView, "pricedAt" | "quantitiesAt" | "va
 };
 
 /** "2650" and "2650.5" and "2650.00" all become "2,650.00" (2 dp, thousands separators, no float). */
-export function formatMoney(value: string): string {
+export function formatMoney(value: string | null): string {
+  if (value === null) return "";
   const cents = decimalToCents(value);
   if (cents === null) return value;
   const [whole, frac] = centsToFixed(cents).split(".");
@@ -106,14 +110,19 @@ export function sectionsOf<L extends { slot: string | string[] }>(lines: Readonl
   return out;
 }
 
-/** The sum of the lines' stored amounts, in cents. */
+/** The sum of the lines' stored amounts (skipping null-amount lines), in cents. */
 export function sectionTotalCents(lines: ReadonlyArray<Pick<QuotationLineView, "amount">>): number {
-  return lines.reduce((sum, l) => sum + (parseMoneyToCents(l.amount) ?? 0), 0);
+  return lines.reduce((sum, l) => sum + (l.amount !== null ? (parseMoneyToCents(l.amount) ?? 0) : 0), 0);
+}
+
+/** Returns true if any line in the section is unpriced (unitPrice === null). */
+export function sectionHasUnpriced(lines: ReadonlyArray<Pick<QuotationLineView, "unitPrice">>): boolean {
+  return lines.some((l) => l.unitPrice === null);
 }
 
 /** Lines whose unit price differs from the stored default (staff payloads only; an external payload has none). */
 export function editedLineCount(lines: ReadonlyArray<Pick<QuotationLineView, "unitPrice" | "defaultPrice">>): number {
-  return lines.filter((l) => l.defaultPrice !== undefined && l.unitPrice !== l.defaultPrice).length;
+  return lines.filter((l) => l.defaultPrice !== undefined && l.defaultPrice !== null && l.unitPrice !== l.defaultPrice).length;
 }
 
 export interface Kpis {
@@ -139,54 +148,60 @@ export function kpisOf(summary: Summary): Kpis {
 const norm = (v: string): string => v.replace(/,/g, "").trim();
 const pm = (v: string): number | null => parseMoneyToCents(norm(v));
 
-/** The typed charges as the form holds them (strings). */
+/** The typed charges as the form holds them (strings). Stage 40: `extraCharges` replaces transport/otherCharges. */
 export interface ChargesForm {
-  transport: string;
-  otherCharges: string;
+  extraCharges: ExtraChargeRow[];
   discountType: DiscountType;
   discount: string;
   taxPercent: string;
 }
 
-export function chargesFormOf(q: Pick<QuotationDto, "transport" | "otherCharges" | "discountType" | "discount" | "taxPercent">): ChargesForm {
-  return { transport: q.transport, otherCharges: q.otherCharges, discountType: q.discountType, discount: q.discount, taxPercent: q.taxPercent };
+export function chargesFormOf(q: Pick<QuotationDto, "extraCharges" | "discountType" | "discount" | "taxPercent">): ChargesForm {
+  return { extraCharges: q.extraCharges ?? [], discountType: q.discountType, discount: q.discount, taxPercent: q.taxPercent };
 }
 
 /**
- * Q-D33 client precheck mirroring the server: a typed FIXED discount above the subtotal (lines total + the typed
- * Transport + the typed Other charges) is refused. Returns the largest allowed amount as "1,234.00" when refused,
- * else null. Unparseable fields return null here: the Save button's own validity check reports them.
+ * Q-D33 client precheck mirroring the server: a typed FIXED discount above the subtotal (lines total + Σ
+ * extraCharges amounts) is refused. Returns the largest allowed amount as "1,234.00" when refused, else null.
+ * Unparseable fields return null here: the Save button's own validity check reports them.
+ * While any line is unpriced (incomplete), skip the FIXED cap check (S40-D12).
  */
-export function discountCapExceeded(linesTotalCents: number, form: ChargesForm): string | null {
+export function discountCapExceeded(linesTotalCents: number, form: ChargesForm, incomplete: boolean): string | null {
+  if (incomplete) return null; // S40-D12: cap unknown while incomplete
   if (form.discountType !== "FIXED") return null;
-  const transport = pm(form.transport);
-  const other = pm(form.otherCharges);
+  const extraTotal = form.extraCharges.reduce((s, r) => s + (pm(r.amount) ?? 0), 0);
   const discount = pm(form.discount);
-  if (transport === null || other === null || discount === null) return null;
-  const subtotal = linesTotalCents + transport + other;
+  if (discount === null) return null;
+  const subtotal = linesTotalCents + extraTotal;
   return discount > subtotal ? formatCents(subtotal) : null;
 }
 
 /** Whether every typed field parses (money to 2 dp; discount and tax percents 0 to 100). Save is disabled otherwise. */
 export function chargesFormValid(form: ChargesForm): boolean {
-  const money = [form.transport, form.otherCharges].every((v) => pm(v) !== null);
+  for (const row of form.extraCharges) {
+    if (pm(row.amount) === null) return false;
+  }
   const discount = pm(form.discount);
   const tax = pm(form.taxPercent);
-  if (!money || discount === null || tax === null || tax > 10000) return false;
+  if (discount === null || tax === null || tax > 10000) return false;
   return form.discountType === "PERCENT" ? discount <= 10000 : true;
 }
 
 /** The PATCH body for the fields that changed (the server takes any subset, at least one); null when nothing changed. */
-export function chargesPatch(q: ChargesForm, next: ChargesForm): Partial<ChargesForm> | null {
-  const patch: Partial<ChargesForm> = {};
-  const money = pm;
-  if (money(next.transport) !== money(q.transport)) patch.transport = norm(next.transport);
-  if (money(next.otherCharges) !== money(q.otherCharges)) patch.otherCharges = norm(next.otherCharges);
-  if (next.discountType !== q.discountType || money(next.discount) !== money(q.discount)) {
+export function chargesPatch(q: ChargesForm, next: ChargesForm): Partial<{ extraCharges: ExtraChargeRow[]; discountType: DiscountType; discount: string; taxPercent: string }> | null {
+  const patch: Partial<{ extraCharges: ExtraChargeRow[]; discountType: DiscountType; discount: string; taxPercent: string }> = {};
+
+  // Compare extraCharges (whole list); normalize amounts before comparing (stored may lack commas, form may have them)
+  const normCharges = (rows: ExtraChargeRow[]) => JSON.stringify(rows.map((r) => ({ label: r.label, amount: norm(r.amount) })));
+  const qJson = normCharges(q.extraCharges);
+  const nJson = normCharges(next.extraCharges);
+  if (qJson !== nJson) patch.extraCharges = next.extraCharges.map((r) => ({ label: r.label, amount: norm(r.amount) }));
+
+  if (next.discountType !== q.discountType || pm(next.discount) !== pm(q.discount)) {
     patch.discountType = next.discountType;
     patch.discount = norm(next.discount);
   }
-  if (money(next.taxPercent) !== money(q.taxPercent)) patch.taxPercent = norm(next.taxPercent);
+  if (pm(next.taxPercent) !== pm(q.taxPercent)) patch.taxPercent = norm(next.taxPercent);
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
@@ -196,15 +211,15 @@ export function percentLabel(fixed: string): string {
 }
 
 /** A line's range fields as a staff payload carries them (an external payload has none: such a line is not editable). */
-export type EditableLine = QuotationLineView & { defaultPrice: string; minPrice: string; allowAbove: boolean };
+export type EditableLine = QuotationLineView & { defaultPrice: string | null; minPrice: string | null; allowAbove: boolean | null };
 
 export function isEditableLine(line: QuotationLineView): line is EditableLine {
-  return line.defaultPrice !== undefined && line.minPrice !== undefined && line.allowAbove !== undefined;
+  return "defaultPrice" in line && "minPrice" in line && "allowAbove" in line;
 }
 
-/** Edited = the unit price differs from the stored default (staff payloads only). */
+/** Edited = the unit price differs from the stored default (staff payloads only; Q-D54: false when defaultPrice null). */
 export function isEditedLine(line: QuotationLineView): boolean {
-  return line.defaultPrice !== undefined && line.unitPrice !== line.defaultPrice;
+  return line.defaultPrice !== undefined && line.defaultPrice !== null && line.unitPrice !== line.defaultPrice;
 }
 
 /**
@@ -217,3 +232,11 @@ export function linePriceProblem(line: EditableLine, draft: string): { problem: 
   if (cents === null) return { problem: "invalid", cents: null };
   return { problem: checkLinePrice(line, cents) === null ? null : "range", cents };
 }
+
+/** Format a nullable totals value: "Not priced" placeholder when null, else the formatted amount. */
+export function formatTotalOrNotPriced(value: string | null, t: string): string {
+  return value !== null ? formatMoney(value) : t;
+}
+
+/** Re-export for callers that consume ViewTotals (not the full QuotationView). */
+export type { ViewTotals };

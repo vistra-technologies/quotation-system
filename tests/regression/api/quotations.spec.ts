@@ -49,10 +49,10 @@ type Line = {
   code: string; name: string; slot: string | string[]; unit: string; perUnitQuantity: number; quantity: number;
   defaultPrice?: string; minPrice?: string; allowAbove?: boolean; unitPrice: string; amount: string;
 };
-type Totals = { linesTotal: string; subtotal: string; discountAmount: string; discountedAmount: string; taxAmount: string; grandTotal: string };
+type Totals = { linesTotal: string | null; subtotal: string | null; discountAmount: string | null; discountedAmount: string | null; taxAmount: string | null; grandTotal: string | null; incomplete: boolean; unpricedCount: number };
 type Q = {
   id: string; projectId: string; quotationNumber: number; number: string; status: string; currency: string; projectCurrency: string;
-  currencyDiffers: boolean; lines: Line[]; transport: string; otherCharges: string; discountType: string; discount: string;
+  currencyDiffers: boolean; lines: Line[]; extraCharges: { label: string; amount: string }[]; discountType: string; discount: string;
   taxPercent: string; totals: Totals; anyLineEdited: boolean; designChanged: boolean; createdByName: string | null; pricedAt: string; quantitiesAt: string; validUntil: string;
 };
 
@@ -99,9 +99,11 @@ test.describe("quotation: create and read (API AC3)", () => {
         expect(l.minPrice, l.code).toMatch(/^\d+\.\d{2}$/);
       }
       expect(q.lines.find((l) => l.code === codes[0])!.allowAbove).toBe(true);
-      const sum = q.lines.reduce((s, l) => s + cents(l.amount), 0);
-      expect(q.totals).toMatchObject({ linesTotal: fixed(sum), subtotal: fixed(sum), discountAmount: "0.00", taxAmount: "0.00", grandTotal: fixed(sum) });
-      expect([q.transport, q.otherCharges, q.discount, q.taxPercent]).toEqual(["0.00", "0.00", "0.00", "0.00"]);
+      const sum = q.lines.reduce((s, l) => s + cents(l.amount!), 0);
+      expect(q.totals).toMatchObject({ linesTotal: fixed(sum), subtotal: fixed(sum), discountAmount: "0.00", taxAmount: "0.00", grandTotal: fixed(sum), incomplete: false, unpricedCount: 0 });
+      // AC2: default extraCharges are Transport 0.00, Installation 0.00 (Q-D41)
+      expect(q.extraCharges).toEqual([{ label: "Transport", amount: "0.00" }, { label: "Installation", amount: "0.00" }]);
+      expect([q.discount, q.taxPercent]).toEqual(["0.00", "0.00"]);
       expect(Date.parse(q.validUntil) - Date.parse(q.pricedAt)).toBe(30 * DAY);
 
       const dup = await as.member.post(qUrl(url, projectId));
@@ -122,44 +124,53 @@ test.describe("quotation: create and read (API AC3)", () => {
   });
 });
 
-test.describe("quotation: missing prices block (API AC4)", () => {
-  test("create refused 422 with a MISSING_PRICE report, nothing written; Reset all prices and a currency-change Refresh likewise", async ({ as, f, url }) => {
+test.describe("quotation: unpriced lines (API AC4)", () => {
+  test("create with an unpriced code gives 201 with a null-priced line and incomplete totals; Reset leaves null untouched (S40-D7); Refresh in a new currency nulls all when no prices", async ({ as, f, url }) => {
     test.setTimeout(240_000);
     const projectId = await submittedWall(f, as, url);
     const codes = await materialCodes(as.admin, url, projectId);
     const target = codes[codes.length - 1];
     const restores: Array<() => Promise<void>> = [];
     try {
+      // Price all codes but one; create succeeds with a null-priced line for the unpriced code (Q-D49)
       restores.push((await priceItems(as.admin, url, codes, "AED", [target])).restore);
-      const r = await as.member.post(qUrl(url, projectId));
-      const rep = await body<{ ok: boolean; problemCount: number; error: string; problems: { kind: string; scope: string; code: string; itemName: string; currency: string; message: string }[] }>(r, 422);
-      expect(rep.ok).toBe(false);
-      expect(rep.problems.map((p) => p.code)).toEqual([target]);
-      expect(rep.problems[0]).toMatchObject({ kind: "MISSING_PRICE", scope: "INVENTORY", currency: "AED", itemName: expect.any(String) });
-      expect(rep.problems[0].message).toContain(target);
-      expect(rep.error).toBe(rep.problems[0].message);
-      expect(await countQuotations(projectId)).toBe(0);
-
-      // price it: create succeeds
-      restores.push((await priceItems(as.admin, url, [target], "AED")).restore);
       const q0 = await quotation(await as.member.post(qUrl(url, projectId)), 201);
+      expect(await countQuotations(projectId)).toBe(1);
+      const nullLine = q0.lines.find((l) => l.code === target);
+      expect(nullLine, `null-priced line for ${target}`).toBeTruthy();
+      expect(nullLine!.unitPrice).toBeNull();
+      expect(nullLine!.amount).toBeNull();
+      expect(q0.totals.incomplete).toBe(true);
+      expect(q0.totals.unpricedCount).toBeGreaterThan(0);
+      // All totals are null while any line is unpriced (S40-D11)
+      expect(q0.totals.grandTotal).toBeNull();
+      expect(q0.totals.subtotal).toBeNull();
 
-      // Reset all prices with the target unpriced again: 422, the stored quotation is untouched
-      restores.push((await priceItems(as.admin, url, [target], "AED", [target])).restore);
-      const reset = await body<{ problems: { code: string; kind: string }[] }>(await as.member.post(qUrl(url, projectId, "/reset-prices")), 422);
-      expect(reset.problems.map((p) => [p.kind, p.code])).toEqual([["MISSING_PRICE", target]]);
-      expect(await quotation(await as.member.get(qUrl(url, projectId)))).toEqual(q0);
+      // Reset all prices: the null-priced line stays null (S40-D7: left untouched on reset)
+      const r1 = await quotation(await as.member.post(qUrl(url, projectId, "/reset-prices")));
+      expect(r1.lines.find((l) => l.code === target)!.unitPrice).toBeNull();
+      expect(r1.totals.incomplete).toBe(true);
 
-      // currency change: no USD prices at all, so a Refresh lists every code and writes nothing
-      const patch = await as.admin.patch(url(`/projects/${projectId}`), { data: { currency: "USD" } });
-      expect(patch.status(), await patch.text()).toBe(200);
+      // Price the target: create a new quotation (need delete+create or just check a new project)
+      // Just verify that pricing it and re-running Reset takes it off null (S40-D7: upgrade on Refresh)
+      restores.push((await priceItems(as.admin, url, [target], "AED")).restore);
+      const r2 = await quotation(await as.member.post(qUrl(url, projectId, "/refresh")));
+      expect(r2.lines.find((l) => l.code === target)!.unitPrice).not.toBeNull();
+      expect(r2.totals.incomplete).toBe(false);
+      expect(r2.totals.grandTotal).not.toBeNull();
+
+      // Currency change: unpriced in USD; Refresh 200, every line null, totals incomplete
+      const patchCur = await as.admin.patch(url(`/projects/${projectId}`), { data: { currency: "USD" } });
+      expect(patchCur.status(), await patchCur.text()).toBe(200);
       restores.push((await priceItems(as.admin, url, codes, "USD", codes)).restore); // clears any USD price
-      const ref = await body<{ problems: { code: string; currency: string }[] }>(await as.member.post(qUrl(url, projectId, "/refresh")), 422);
-      expect(ref.problems.map((p) => p.code).sort()).toEqual([...codes].sort());
-      expect(ref.problems.every((p) => p.currency === "USD")).toBe(true);
+      const r3 = await quotation(await as.member.post(qUrl(url, projectId, "/refresh")));
+      expect(r3.totals.incomplete).toBe(true);
+      expect(r3.totals.unpricedCount).toBe(codes.length);
+      expect(r3.lines.every((l) => l.unitPrice === null)).toBe(true);
+      // The stored quotation is updated (new currency, all null lines)
       const still = await quotation(await as.member.get(qUrl(url, projectId)));
-      expect(still).toMatchObject({ currency: "AED", projectCurrency: "USD", currencyDiffers: true });
-      expect(still.lines).toEqual(q0.lines);
+      expect(still).toMatchObject({ currency: "USD", projectCurrency: "USD", currencyDiffers: false });
+      expect(still.totals.incomplete).toBe(true);
     } finally {
       for (const restore of restores.reverse()) await restore();
     }
@@ -409,15 +420,17 @@ test.describe("quotation: money inputs (API AC7c)", () => {
       const lines = q0.lines.reduce((s, l) => s + cents(l.amount), 0);
 
       const q1 = await quotation(
-        await as.member.patch(qUrl(url, projectId), { data: { transport: "10.00", otherCharges: 5.5, discountType: "PERCENT", discount: "10", taxPercent: "18" } }),
+        await as.member.patch(qUrl(url, projectId), { data: { extraCharges: [{ label: "Transport", amount: "10.00" }, { label: "Other charges", amount: "5.50" }], discountType: "PERCENT", discount: "10", taxPercent: "18" } }),
       );
       const subtotal = lines + 1000 + 550;
       const discount = pct(subtotal, 1000);
       const tax = pct(subtotal - discount, 1800);
-      expect([q1.transport, q1.otherCharges, q1.discountType, q1.discount, q1.taxPercent]).toEqual(["10.00", "5.50", "PERCENT", "10.00", "18.00"]);
+      expect(q1.extraCharges).toEqual([{ label: "Transport", amount: "10.00" }, { label: "Other charges", amount: "5.50" }]);
+      expect([q1.discountType, q1.discount, q1.taxPercent]).toEqual(["PERCENT", "10.00", "18.00"]);
       expect(q1.totals).toEqual({
         linesTotal: fixed(lines), subtotal: fixed(subtotal), discountAmount: fixed(discount),
         discountedAmount: fixed(subtotal - discount), taxAmount: fixed(tax), grandTotal: fixed(subtotal - discount + tax),
+        incomplete: false, unpricedCount: 0,
       });
 
       // a typed fixed discount above the subtotal: 400 naming the subtotal, nothing written
@@ -546,13 +559,14 @@ registerNegatives([
   },
   {
     key: "PATCH /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation", method: "PATCH", permission: "APPLY_DISCOUNT",
-    path: () => QPATH(GHOST), body: () => ({ transport: "1.00" }), unknownId: () => QPATH(GHOST), foreignId: foreignQ(),
+    path: () => QPATH(GHOST), body: () => ({ extraCharges: [{ label: "Transport", amount: "1.00" }, { label: "Installation", amount: "0.00" }] }), unknownId: () => QPATH(GHOST), foreignId: foreignQ(),
     invalid: [
       { name: "{} (nothing to update)", body: {}, status: 400 },
       { name: "an array body", body: [], status: 400 },
       { name: "unknown field", body: { foo: 1 }, status: 400 },
-      { name: "negative transport", body: { transport: -1 }, status: 400 },
-      { name: "3 dp otherCharges", body: { otherCharges: "1.005" }, status: 400 },
+      { name: "old 'transport' key rejected (Q-D41)", body: { transport: "1.00" }, status: 400 },
+      { name: "old 'otherCharges' key rejected (Q-D41)", body: { otherCharges: "1.005" }, status: 400 },
+      { name: "extraCharges row with negative amount", body: { extraCharges: [{ label: "T", amount: "-1.00" }, { label: "I", amount: "0.00" }] }, status: 400 },
       { name: "taxPercent above 100", body: { taxPercent: 100.01 }, status: 400 },
       { name: "discountType AMOUNT", body: { discountType: "AMOUNT" }, status: 400 },
       { name: "non-numeric discount", body: { discount: "x" }, status: 400 },
@@ -635,33 +649,33 @@ test.describe("quotation page (UI)", () => {
         }
         // KPI tiles, Grand total on top and in the totals panel, from one response.
         const tile = main.getByTestId("quotation-grand-total-tile");
-        await expect(tile).toContainText(fmt(q.totals.grandTotal));
-        await expect(page.getByTestId("totals-grand")).toHaveText(fmt(q.totals.grandTotal));
+        await expect(tile).toContainText(fmt(q.totals.grandTotal!));
+        await expect(page.getByTestId("totals-grand")).toHaveText(fmt(q.totals.grandTotal!));
 
         // AC3 + AC1c: read-only first; Edit opens the fields; nothing changes while typing, only after Save.
         const totals = main.getByTestId("quotation-totals");
         await expect(totals.getByLabel("Transport")).toHaveCount(0);
         await totals.getByRole("button", { name: "Edit", exact: true }).click();
         await totals.getByLabel("Transport").fill("1,000.00");
-        await expect(tile).toContainText(fmt(q.totals.grandTotal)); // typing changed nothing
+        await expect(tile).toContainText(fmt(q.totals.grandTotal!)); // typing changed nothing
         const [patched] = await Promise.all([
           page.waitForResponse((r) => r.request().method() === "PATCH" && /\/quotation$/.test(r.url())),
           totals.getByRole("button", { name: "Save", exact: true }).click(),
         ]);
         expect(patched.status(), await patched.text()).toBe(200);
         const q2 = (JSON.parse(await patched.text()) as { quotation: Q }).quotation;
-        expect(q2.transport).toBe("1000.00");
+        expect(q2.extraCharges[0]).toMatchObject({ label: "Transport", amount: "1000.00" });
         expect(q2.totals.grandTotal).not.toBe(q.totals.grandTotal);
-        await expect(tile).toContainText(fmt(q2.totals.grandTotal));
-        await expect(page.getByTestId("totals-subtotal")).toHaveText(fmt(q2.totals.subtotal));
-        await expect(page.getByTestId("totals-grand")).toHaveText(fmt(q2.totals.grandTotal));
+        await expect(tile).toContainText(fmt(q2.totals.grandTotal!));
+        await expect(page.getByTestId("totals-subtotal")).toHaveText(fmt(q2.totals.subtotal!));
+        await expect(page.getByTestId("totals-grand")).toHaveText(fmt(q2.totals.grandTotal!));
         await expect(totals.getByLabel("Transport")).toHaveCount(0); // back to read-only
 
         // Q-D33: a typed fixed discount above the subtotal is refused in the form, Save disabled, nothing sent.
         await totals.getByRole("button", { name: "Edit", exact: true }).click();
         await totals.getByRole("group", { name: "Discount type" }).getByRole("button", { name: "AED" }).click();
         await totals.getByLabel("Discount", { exact: true }).fill("99,999,999.00");
-        await expect(page.getByTestId("discount-cap-error")).toContainText(`Enter at most ${fmt(q2.totals.subtotal)} (the subtotal).`);
+        await expect(page.getByTestId("discount-cap-error")).toContainText(`Enter at most ${fmt(q2.totals.subtotal!)} (the subtotal).`);
         await expect(totals.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
         await totals.getByRole("button", { name: "Cancel", exact: true }).click();
         expect((await quotation(await as.admin.get(qUrl(url, projectId)))).discount).toBe("0.00");
@@ -737,8 +751,8 @@ test.describe("quotation page (UI)", () => {
         await expect(pop).toHaveCount(0);
         await expect(row.getByTestId("quotation-line-edited")).toHaveText("Edited");
         await expect(row).toContainText(fmt("95.50"));
-        await expect(row).toContainText(fmt(q1.lines.find((l) => l.code === capped.code)!.amount));
-        await expect(main.getByTestId("totals-grand")).toHaveText(fmt(q1.totals.grandTotal));
+        await expect(row).toContainText(fmt(q1.lines.find((l) => l.code === capped.code)!.amount!));
+        await expect(main.getByTestId("totals-grand")).toHaveText(fmt(q1.totals.grandTotal!));
         await expect(main.getByTestId("quotation-line-edited")).toHaveCount(1);
         await expect(row).not.toContainText(/Range|and up|No upper limit/);
 
@@ -759,7 +773,7 @@ test.describe("quotation page (UI)", () => {
         await expect(main.getByTestId("quotation-line-edited")).toHaveCount(0);
         await expect(main.getByTestId("quotation-line-reset")).toHaveCount(0);
         await expect(row).toContainText(fmt(capped.defaultPrice!));
-        await expect(main.getByTestId("totals-grand")).toHaveText(fmt(q0.totals.grandTotal));
+        await expect(main.getByTestId("totals-grand")).toHaveText(fmt(q0.totals.grandTotal!));
 
         // Cancel closes without writing
         await pencil.click();
@@ -845,7 +859,7 @@ test.describe("quotation page (UI)", () => {
         expect(text.includes("FlateDecode"), "uncompressed PDF").toBe(false);
         const q1 = await quotation(await as.admin.get(qUrl(url, projectId)));
         const missing = [
-          q1.number, "Rate \\(AED\\)", `AED ${fmt(q1.totals.grandTotal)}`,
+          q1.number, "Rate \\(AED\\)", `AED ${fmt(q1.totals.grandTotal!)}`,
           ...q1.lines.map((l) => l.code).filter((c) => !text.includes(c)),
         ].filter((t) => !text.includes(t));
         expect(missing, "tokens missing from the PDF").toEqual([]);

@@ -1,14 +1,17 @@
 /**
- * The API shape of a quotation (Stage 38). PURE: takes the stored row (Decimal columns as anything with
- * `toString()`), the live flags' inputs and `now`, returns plain JSON. Totals are recomputed from `lines` and the
- * stored inputs (S38-3: the client never sends totals), so a stored fixed discount above a lowered subtotal shows
- * capped (S38-7).
+ * The API shape of a quotation (Stage 38; updated Stage 40 Batch 1). PURE: takes the stored row (Decimal columns as
+ * anything with `toString()`), the live flags' inputs and `now`, returns plain JSON. Totals are recomputed from
+ * `lines` and the stored inputs (S38-3: the client never sends totals), so a stored fixed discount above a lowered
+ * subtotal shows capped (S38-7).
+ *
+ * Stage 40 (Q-D41, S40-D11): `transport`/`otherCharges` removed from the view; `extraCharges` added.
+ * When any line is unpriced (`incomplete`), totals fields serialise as null.
  */
 import { centsToFixed, decimalToCents, toFixed2 } from "@/lib/money";
 import { anyLineEdited } from "./lines";
 import { deriveStatus, formatQuotationNumber, isDesignChanged } from "./meta";
 import { computeTotals, type Totals } from "./totals";
-import type { DiscountType, QuotationLine, QuotationStatus } from "./types";
+import type { DiscountType, ExtraChargeRow, QuotationLine, QuotationStatus } from "./types";
 
 type Dec = { toString(): string };
 
@@ -22,14 +25,13 @@ export interface QuotationRow {
   status: string;
   currency: string;
   lines: unknown;
-  transport: Dec;
-  otherCharges: Dec;
+  extraCharges: unknown;
   discount: Dec;
   discountType: string;
   discountAppliedAt: Date | null;
   taxPercent: Dec;
-  subtotal: Dec;
-  grandTotal: Dec;
+  subtotal: Dec | null;
+  grandTotal: Dec | null;
   pricedAt: Date;
   quantitiesAt: Date;
   validUntil: Date;
@@ -41,6 +43,10 @@ export function rowLines(row: Pick<QuotationRow, "lines">): QuotationLine[] {
   return Array.isArray(row.lines) ? (row.lines as QuotationLine[]) : [];
 }
 
+function rowExtraCharges(row: Pick<QuotationRow, "extraCharges">): ExtraChargeRow[] {
+  return Array.isArray(row.extraCharges) ? (row.extraCharges as ExtraChargeRow[]) : [];
+}
+
 function cents(v: Dec): number {
   const c = decimalToCents(v);
   if (c === null) throw new RangeError(`Invalid stored amount ${v.toString()}`);
@@ -48,11 +54,10 @@ function cents(v: Dec): number {
 }
 
 /** The totals of a stored row (cents). */
-export function rowTotals(row: Pick<QuotationRow, "lines" | "transport" | "otherCharges" | "discount" | "discountType" | "taxPercent">): Totals {
+export function rowTotals(row: Pick<QuotationRow, "lines" | "extraCharges" | "discount" | "discountType" | "taxPercent">): Totals {
   return computeTotals({
     lines: rowLines(row),
-    transport: cents(row.transport),
-    otherCharges: cents(row.otherCharges),
+    extraCharges: rowExtraCharges(row),
     discountType: row.discountType as DiscountType,
     discount: cents(row.discount),
     taxHundredths: cents(row.taxPercent),
@@ -84,6 +89,16 @@ function lineView(line: QuotationLine, showRange: boolean): QuotationLineView {
   return rest;
 }
 
+/** Totals in the API view — string | null when incomplete. */
+export type ViewTotals = {
+  linesTotal: string | null;
+  subtotal: string | null;
+  discountAmount: string | null;
+  discountedAmount: string | null;
+  taxAmount: string | null;
+  grandTotal: string | null;
+};
+
 export interface QuotationView {
   id: string;
   projectId: string;
@@ -94,12 +109,11 @@ export interface QuotationView {
   projectCurrency: string;
   currencyDiffers: boolean;
   lines: QuotationLineView[];
-  transport: string;
-  otherCharges: string;
+  extraCharges: ExtraChargeRow[];
   discountType: DiscountType;
   discount: string;
   taxPercent: string;
-  totals: Record<keyof Totals, string>;
+  totals: ViewTotals & { incomplete: boolean; unpricedCount: number };
   anyLineEdited: boolean;
   designChanged: boolean;
   /** The quoting user's full name (M-1: "Prepared by"); null when the user was removed. */
@@ -109,6 +123,25 @@ export interface QuotationView {
   validUntil: Date;
   discountAppliedAt: Date | null;
   createdAt: Date;
+}
+
+function totalsView(t: Totals): ViewTotals & { incomplete: boolean; unpricedCount: number } {
+  if (t.incomplete) {
+    return {
+      linesTotal: null, subtotal: null, discountAmount: null, discountedAmount: null, taxAmount: null, grandTotal: null,
+      incomplete: true, unpricedCount: t.unpricedCount,
+    };
+  }
+  return {
+    linesTotal: centsToFixed(t.linesTotal!),
+    subtotal: centsToFixed(t.subtotal!),
+    discountAmount: centsToFixed(t.discountAmount!),
+    discountedAmount: centsToFixed(t.discountedAmount!),
+    taxAmount: centsToFixed(t.taxAmount!),
+    grandTotal: centsToFixed(t.grandTotal!),
+    incomplete: false,
+    unpricedCount: 0,
+  };
 }
 
 export function serializeQuotation(row: QuotationRow, ctx: ViewContext): QuotationView {
@@ -124,19 +157,11 @@ export function serializeQuotation(row: QuotationRow, ctx: ViewContext): Quotati
     projectCurrency: ctx.projectCurrency,
     currencyDiffers: row.currency !== ctx.projectCurrency,
     lines: lines.map((l) => lineView(l, ctx.showRange)),
-    transport: toFixed2(row.transport),
-    otherCharges: toFixed2(row.otherCharges),
+    extraCharges: rowExtraCharges(row),
     discountType: row.discountType as DiscountType,
     discount: toFixed2(row.discount),
     taxPercent: toFixed2(row.taxPercent),
-    totals: {
-      linesTotal: centsToFixed(t.linesTotal),
-      subtotal: centsToFixed(t.subtotal),
-      discountAmount: centsToFixed(t.discountAmount),
-      discountedAmount: centsToFixed(t.discountedAmount),
-      taxAmount: centsToFixed(t.taxAmount),
-      grandTotal: centsToFixed(t.grandTotal),
-    },
+    totals: totalsView(t),
     anyLineEdited: anyLineEdited(lines),
     designChanged: isDesignChanged(ctx.calcComputedAt, row.quantitiesAt),
     createdByName: ctx.createdByName ?? null,

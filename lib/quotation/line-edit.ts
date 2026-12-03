@@ -1,7 +1,9 @@
 /**
- * Editing one quotation line's unit price (Stage 38 Batch 5, 38c; Q-D13, Q-D14, Q-D33, Q-D34). PURE.
+ * Editing one quotation line's unit price (Stage 38 Batch 5, 38c; Q-D13, Q-D14, Q-D33, Q-D34; updated Stage 40
+ * Batch 1). PURE.
  * The range check runs against the line's OWN stored copy (`minPrice`, `defaultPrice`, `allowAbove`), never the
- * live Inventory price, so a later Inventory change never invalidates an edit (API AC3). Amounts are integer cents.
+ * live Inventory price, so a later Inventory change never invalidates an edit (API AC3).
+ * Stage 40 (Q-D49): a null-priced line (no stored range) accepts any value above 0; Reset returns null.
  */
 import { centsToFixed, parseMoneyToCents } from "@/lib/money";
 import { amountCents, lineCents } from "./lines";
@@ -38,15 +40,25 @@ export function formatBound(fixed: string): string {
   return frac === 0 ? whole : `${whole}.${String(frac).padStart(2, "0")}`;
 }
 
-/** The allowed range of a line (stored copy): `max` is null for "No upper limit". */
+/**
+ * The allowed range of a line (stored copy): `max` is null for "No upper limit".
+ * For a null-ranged line (no Inventory price), returns `{ min: "0.01", max: null }` (S40-D1: "Any price above 0").
+ */
 export function lineRange(line: Pick<QuotationLine, "minPrice" | "defaultPrice" | "allowAbove">): { min: string; max: string | null } {
-  return { min: formatBound(line.minPrice), max: line.allowAbove ? null : formatBound(line.defaultPrice) };
+  if (line.minPrice === null) return { min: "0.01", max: null };
+  return { min: formatBound(line.minPrice), max: line.allowAbove ? null : formatBound(line.defaultPrice!) };
 }
 
-/** null when `unitCents` is within the line's stored range, else the 400 message naming the range. */
+/**
+ * null when `unitCents` is within the line's stored range, else the 400 message naming the range.
+ * For a null-ranged line: accepts any value > 0; "Enter a price above 0." on <= 0.
+ */
 export function checkLinePrice(line: Pick<QuotationLine, "minPrice" | "defaultPrice" | "allowAbove">, unitCents: number): string | null {
+  if (line.minPrice === null) {
+    return unitCents > 0 ? null : "Enter a price above 0.";
+  }
   const min = lineCents(line.minPrice);
-  const max = lineCents(line.defaultPrice);
+  const max = lineCents(line.defaultPrice!);
   const r = lineRange(line);
   if (unitCents < min) return r.max === null ? `Enter a price of ${r.min} or more.` : `Enter a price from ${r.min} to ${r.max}.`;
   if (!line.allowAbove && unitCents > max) return `Enter a price from ${r.min} to ${r.max}.`;
@@ -71,9 +83,18 @@ export function editLinePrice(lines: ReadonlyArray<QuotationLine>, code: string,
   return { ok: true, lines: lines.map((l, j) => (j === i ? withUnitPrice(l, unitCents) : l)) };
 }
 
-/** One line back to its stored `defaultPrice` (not the live Inventory price). */
+/**
+ * One line back to its stored `defaultPrice` (not the live Inventory price).
+ * For a null-ranged (no-default) line: returns unitPrice null, amount null (Q-D49 Reset to no price).
+ */
 export function resetLinePrice(lines: ReadonlyArray<QuotationLine>, code: string): LineEditResult {
   const i = lines.findIndex((l) => l.code === code);
   if (i < 0) return { ok: false, reason: "noLine" };
-  return { ok: true, lines: lines.map((l, j) => (j === i ? withUnitPrice(l, lineCents(l.defaultPrice)) : l)) };
+  const line = lines[i];
+  if (line.defaultPrice === null) {
+    // No stored default: Reset returns null price (Q-D49)
+    const reset: QuotationLine = { ...line, unitPrice: null, amount: null };
+    return { ok: true, lines: lines.map((l, j) => (j === i ? reset : l)) };
+  }
+  return { ok: true, lines: lines.map((l, j) => (j === i ? withUnitPrice(l, lineCents(l.defaultPrice!)) : l)) };
 }

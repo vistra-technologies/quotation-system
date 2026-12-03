@@ -510,8 +510,13 @@
     "cancel": "Cancel",
     "linesTotal": "Lines total",
     "transport": "Transport",
-    "otherCharges": "Other charges",
+    "installation": "Installation",
     "subtotal": "Subtotal",
+    "notPriced": "Not priced",
+    "noPrice": "No price",
+    "nLinesNoPrice": "{count, plural, one {# line has no price} other {# lines have no price}}",
+    "addCost": "Add cost",
+    "removeExtraCharge": "Remove extra charge row",
     "discount": "Discount",
     "discountPercent": "Discount ({percent}%)",
     "discountType": "Discount type",
@@ -528,7 +533,8 @@
     "noAccess": "You don't have access to quotations",
     "backToSummary": "‹ Back to Summary",
     "refreshTitle": "Refresh quotation?",
-    "refreshBody": "Quantities are rebuilt from the latest submitted design. Existing lines keep their prices; new items take today's Inventory prices. Valid until stays {validUntil}.",
+    "pdfDisabledTooltip": "Export opens once every line has a price.",
+    "refreshBody": "Quantities are rebuilt from the latest submitted design. Existing lines keep their prices; new items take today's Inventory prices (or come in with no price if none exist). Valid until stays {validUntil}.",
     "currencyTitle": "Refresh in {currency}?",
     "currencyBody": "Every line is priced again at today's {currency} Inventory price.",
     "currencyFixedDiscount": "The fixed discount of {amount} {currency} resets to 0.",
@@ -785,7 +791,7 @@
     "loadError": "Settings could not be loaded. Reload the page to try again."
   },
   "summaryNotice": {
-    "missingPrices": "{count, plural, one {# item has} other {# items have}} no {currency} price; a quotation can't be made yet.",
+    "missingPrices": "{count, plural, one {1 item has no {currency} price; price it on the Quotation.} other {{count} items have no {currency} price; price them on the Quotation.}}",
     "openInventory": "Open Inventory"
   },
   "productPricing": {

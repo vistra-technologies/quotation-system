@@ -1,12 +1,11 @@
 /**
- * Building and re-pricing quotation lines (Stage 38 Q-D6, Q-D15, S38-4). PURE.
- * Every function returns either the new lines or the list of unpriced items (Q-D6: a missing price blocks).
+ * Building and re-pricing quotation lines (Stage 38 Q-D6, Q-D15, S38-4; updated Stage 40 Batch 1). PURE.
+ * Stage 40 (Q-D49): unpriced lines are ALLOWED. Create and Refresh always return { ok: true }; a code with no
+ * ItemPrice gets a null-priced line. The Summary calculation GET path uses `findMissingPrices` directly from
+ * `lib/missing-prices`.
  */
 import { centsToFixed, decimalToCents, lineAmountCents, quantityToMilli } from "@/lib/money";
-import { findMissingPrices, type MissingPrice } from "@/lib/missing-prices";
 import type { MaterialLineInput, PriceInfo, QuotationLine } from "./types";
-
-export type LinesResult = { ok: true; lines: QuotationLine[] } | { ok: false; missing: MissingPrice[] };
 
 /** quantity x unit price in cents (half-up). Throws on a quantity that cannot be a number of units. */
 export function amountCents(quantity: number, unitCents: number): number {
@@ -20,6 +19,11 @@ export function lineCents(value: string): number {
   const c = decimalToCents(value);
   if (c === null) throw new RangeError(`Invalid stored amount ${value}`);
   return c;
+}
+
+/** True when a line has no price (Q-D49). */
+export function isNullPriced(line: Pick<QuotationLine, "unitPrice">): boolean {
+  return line.unitPrice === null;
 }
 
 function withPrice(
@@ -41,6 +45,27 @@ function withPrice(
     allowAbove,
     unitPrice: centsToFixed(unitCents),
     amount: centsToFixed(amountCents(src.quantity, unitCents)),
+    key: src.code,
+    source: "MATERIAL",
+  };
+}
+
+/** A null-priced line: no Inventory price available for this code (Q-D49). */
+function withNullPrice(src: MaterialLineInput): QuotationLine {
+  return {
+    code: src.code,
+    name: src.name,
+    slot: src.slot,
+    unit: src.unit,
+    perUnitQuantity: src.perUnitQuantity,
+    quantity: src.quantity,
+    defaultPrice: null,
+    minPrice: null,
+    allowAbove: null,
+    unitPrice: null,
+    amount: null,
+    key: src.code,
+    source: "MATERIAL",
   };
 }
 
@@ -49,57 +74,93 @@ function atCurrentPrice(src: MaterialLineInput, p: PriceInfo): QuotationLine {
   return withPrice(src, p.price, p.minPrice, p.allowAbove, p.price);
 }
 
-/** Items of `items` with no entry in `prices`. */
-function missingOf(
-  items: ReadonlyArray<{ code: string; name: string }>,
-  prices: ReadonlyMap<string, PriceInfo>,
-): MissingPrice[] {
-  return findMissingPrices(items, new Set(prices.keys()));
-}
-
-/** Create (Q-D6): every material-list line priced at the current Inventory max. */
-export function buildLines(list: ReadonlyArray<MaterialLineInput>, prices: ReadonlyMap<string, PriceInfo>): LinesResult {
-  const missing = missingOf(list, prices);
-  if (missing.length) return { ok: false, missing };
-  return { ok: true, lines: list.map((l) => atCurrentPrice(l, prices.get(l.code)!)) };
+/**
+ * Create (Q-D49): every material-list line priced at the current Inventory max. Lines with no ItemPrice get a
+ * null-priced line instead of blocking (Q-D6 relaxed). Always returns { ok: true }.
+ */
+export function buildLines(list: ReadonlyArray<MaterialLineInput>, prices: ReadonlyMap<string, PriceInfo>): { ok: true; lines: QuotationLine[] } {
+  return {
+    ok: true,
+    lines: list.map((l) => {
+      const p = prices.get(l.code);
+      return p ? atCurrentPrice(l, p) : withNullPrice(l);
+    }),
+  };
 }
 
 /**
- * Refresh (Q-D10, Q-D15): quantities (and name, slot, unit) rebuilt from the list. Same currency: an existing code
- * keeps its stored price and range (edits survive), a new code takes the current Inventory values, a dropped code
- * drops. Currency changed: every line takes the current Inventory values (edited prices are replaced).
+ * Refresh (Q-D10, Q-D15, Q-D49, S40-D7): quantities (and name, slot, unit) rebuilt from the list. Same currency:
+ * an existing code keeps its stored price and range (edits survive); a kept null-priced line whose item now has a
+ * price takes it; a new code without a price gets a null line. Currency changed: every line takes the current
+ * Inventory values or is null-priced.
+ * Always returns { ok: true } (Q-D49).
  */
 export function refreshLines(
   list: ReadonlyArray<MaterialLineInput>,
   existing: ReadonlyArray<QuotationLine>,
   prices: ReadonlyMap<string, PriceInfo>,
   currencyChanged: boolean,
-): LinesResult {
+): { ok: true; lines: QuotationLine[] } {
   const kept = new Map<string, QuotationLine>();
   if (!currencyChanged) for (const l of existing) if (!kept.has(l.code)) kept.set(l.code, l);
-  const needing = list.filter((l) => !kept.has(l.code));
-  const missing = missingOf(needing, prices);
-  if (missing.length) return { ok: false, missing };
   return {
     ok: true,
     lines: list.map((l) => {
       const k = kept.get(l.code);
-      return k
-        ? withPrice(l, lineCents(k.defaultPrice), lineCents(k.minPrice), k.allowAbove, lineCents(k.unitPrice))
-        : atCurrentPrice(l, prices.get(l.code)!);
+      const p = prices.get(l.code);
+      if (k) {
+        // Kept line: check if we can upgrade a null-priced line to a priced one (S40-D7)
+        if (k.unitPrice === null && p) {
+          // Previously null, now has a price: take the new Inventory price
+          return atCurrentPrice(l, p);
+        }
+        if (k.unitPrice === null) {
+          // Still no price: stay null-priced
+          return withNullPrice(l);
+        }
+        // Has a typed price: keep it and the range (edits survive)
+        // If the kept line had no range but the item now has a price, take the new range (S40-D7)
+        if (k.defaultPrice === null && p) {
+          // Typed price but no stored range: take the new range from Inventory
+          return withPrice(l, p.price, p.minPrice, p.allowAbove, lineCents(k.unitPrice));
+        }
+        // Fully normal kept line: keep price and range (the amount uses the new quantity from list)
+        return withPrice(
+          l,
+          k.defaultPrice !== null ? lineCents(k.defaultPrice) : 0,
+          k.minPrice !== null ? lineCents(k.minPrice) : 0,
+          k.allowAbove ?? false,
+          lineCents(k.unitPrice),
+        );
+      }
+      // New code
+      return p ? atCurrentPrice(l, p) : withNullPrice(l);
     }),
   };
 }
 
-/** Reset all prices (Q-D15): the STORED quantities re-priced at the current Inventory values; edits discarded. */
-export function repriceLines(existing: ReadonlyArray<QuotationLine>, prices: ReadonlyMap<string, PriceInfo>): LinesResult {
-  const missing = missingOf(existing, prices);
-  if (missing.length) return { ok: false, missing };
-  return { ok: true, lines: existing.map((l) => atCurrentPrice(l, prices.get(l.code)!)) };
+/**
+ * Reset all prices (Q-D15, S40-D7): the STORED quantities re-priced at the current Inventory values; edits
+ * discarded. Lines with no current ItemPrice (custom lines or Inventory lines still without a price) are LEFT
+ * UNTOUCHED — their typed price (or null) carries through unchanged.
+ * Always returns { ok: true } (Q-D49).
+ */
+export function repriceLines(existing: ReadonlyArray<QuotationLine>, prices: ReadonlyMap<string, PriceInfo>): { ok: true; lines: QuotationLine[] } {
+  return {
+    ok: true,
+    lines: existing.map((l) => {
+      const p = prices.get(l.code);
+      // A line with a current ItemPrice: reset to the Inventory price (edits discarded)
+      if (p) return atCurrentPrice(l, p);
+      // No current price: leave untouched (S40-D7: a typed price or null carries through)
+      return l;
+    }),
+  };
 }
 
-/** "edited" = the unit price differs from the stored default (Q-D13), derived. */
+/** "edited" = the unit price differs from the stored default (Q-D13, Q-D54); false when defaultPrice is null. */
 export function isLineEdited(line: Pick<QuotationLine, "unitPrice" | "defaultPrice">): boolean {
+  if (line.defaultPrice === null || line.unitPrice === null) return false;
   return lineCents(line.unitPrice) !== lineCents(line.defaultPrice);
 }
 

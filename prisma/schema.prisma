@@ -764,15 +764,16 @@ model Quotation {
   status                  String       @default("DRAFT") // DRAFT | EXPIRED | ORDERED; EXPIRED is derived, not stored
   currency                String
   lines                   Json         @default("[]")
-  transport               Decimal      @default(0)
-  otherCharges            Decimal      @default(0)
+  transport               Decimal      @default(0) // kept, no longer read or written (S40-D3)
+  otherCharges            Decimal      @default(0) // kept, no longer read or written (S40-D3)
+  extraCharges            Json         @default("[]") // [{label, amount}] 2-dp strings (Q-D41, S40-D1)
   discount                Decimal      @default(0) // a percent (0 to 100) or a fixed amount, per discountType
   discountType            String       @default("PERCENT") // PERCENT | FIXED
   discountAppliedByUserId String?
   discountAppliedAt       DateTime?
   taxPercent              Decimal      @default(0)
-  subtotal                Decimal
-  grandTotal              Decimal
+  subtotal                Decimal? // null while any line is unpriced (S40-D11, Q-D60)
+  grandTotal              Decimal? // null while any line is unpriced (S40-D11, Q-D60)
   pricedAt                DateTime     // prices last taken from Inventory (create, Refresh, Reset all prices)
   quantitiesAt            DateTime     // quantities last taken from a calculation (create and Refresh ONLY; drives the design-changed flag)
   validUntil              DateTime

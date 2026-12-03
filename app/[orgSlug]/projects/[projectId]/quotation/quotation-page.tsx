@@ -85,8 +85,7 @@ const TAILS: Record<Exclude<Action, "create" | "save" | "line">, string> = { ref
 function formFrom(q: QuotationDto): ChargesForm {
   const base = chargesFormOf(q);
   return {
-    transport: formatMoney(base.transport),
-    otherCharges: formatMoney(base.otherCharges),
+    extraCharges: base.extraCharges.map((r) => ({ label: r.label, amount: formatMoney(r.amount) || r.amount })),
     discountType: base.discountType,
     discount: base.discountType === "PERCENT" ? percentLabel(base.discount) : formatMoney(base.discount),
     taxPercent: percentLabel(base.taxPercent),
@@ -226,8 +225,6 @@ export function QuotationPage(props: QuotationPageProps) {
         packOf: (size, unit) => t("pdfPackOf", { size, unit }),
         packs: (count) => `${count} ${count === "1" ? t("pdfPack") : t("pdfPacks")}`,
         linesTotal: t("linesTotal"),
-        transport: t("transport"),
-        otherCharges: t("otherCharges"),
         subtotal: t("subtotal"),
         discount: (percent) => (percent ? t("pdfDiscountPercent", { percent }) : t("pdfDiscount")),
         tax: (percent) => t("pdfTax", { percent }),
@@ -270,7 +267,7 @@ export function QuotationPage(props: QuotationPageProps) {
       setForm,
       saving: busy === "save",
       error: saveError,
-      cap: discountCapExceeded(linesTotalCents, form),
+      cap: discountCapExceeded(linesTotalCents, form, q.totals.incomplete),
       valid: chargesFormValid(form),
       changed: chargesPatch(chargesFormOf(q), form) !== null,
       onSave: () => void saveTotals(),
@@ -332,6 +329,8 @@ export function QuotationPage(props: QuotationPageProps) {
           refreshDisabled={refreshDisabled}
           busy={busy !== null}
           exporting={exporting}
+          pdfDisabled={q.totals.incomplete}
+          pdfDisabledTitle={q.totals.incomplete ? t("pdfDisabledTooltip") : undefined}
           onRefresh={openRefresh}
           onReset={() => setDialog("reset")}
           onRenew={() => setDialog("renew")}

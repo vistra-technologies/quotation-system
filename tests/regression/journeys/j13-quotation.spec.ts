@@ -18,7 +18,7 @@ import { T, addSelection, buildRoom, getJson, pillState, sharedItems, withPage, 
 
 test.use({ trace: "off" }); // traces would hold session cookies / the bypass header
 
-type Q = { number: string; lines: { code: string; quantity: number; unitPrice: string; amount: string }[]; totals: { grandTotal: string; subtotal: string }; transport: string; designChanged: boolean };
+type Q = { number: string; lines: { code: string; quantity: number; unitPrice: string | null; amount: string | null }[]; totals: { grandTotal: string | null; subtotal: string | null; incomplete: boolean }; extraCharges: { label: string; amount: string }[]; designChanged: boolean };
 const fmt = (v: string) => Number(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 test("J13: submitted design -> Create quotation -> edit inputs -> Refresh -> PDF", async ({ browser, as, f, run, ledger }) => {
@@ -60,7 +60,7 @@ test("J13: submitted design -> Create quotation -> edit inputs -> Refresh -> PDF
     // the page shows the calculation's material list, code for code
     expect(q.lines.map((l) => l.code).sort()).toEqual(calc.materialList.map((l) => l.code).sort());
     await expect(page.getByTestId("quotation-line")).toHaveCount(calc.materialList.length);
-    await expect(page.getByTestId("totals-grand")).toHaveText(fmt(q.totals.grandTotal));
+    await expect(page.getByTestId("totals-grand")).toHaveText(fmt(q.totals.grandTotal!));
 
     // Edit the inputs (UI), Save: the page shows exactly what the API stored
     const totals = page.getByTestId("quotation-totals");
@@ -73,9 +73,9 @@ test("J13: submitted design -> Create quotation -> edit inputs -> Refresh -> PDF
     ]);
     expect(patched.status(), await patched.text()).toBe(200);
     const q2 = (JSON.parse(await patched.text()) as { quotation: Q }).quotation;
-    expect(q2.transport).toBe("500.00");
-    await expect(page.getByTestId("totals-grand")).toHaveText(fmt(q2.totals.grandTotal));
-    await expect(page.getByTestId("quotation-grand-total-tile")).toContainText(fmt(q2.totals.grandTotal));
+    expect(q2.extraCharges[0]).toMatchObject({ label: "Transport", amount: "500.00" });
+    await expect(page.getByTestId("totals-grand")).toHaveText(fmt(q2.totals.grandTotal!));
+    await expect(page.getByTestId("quotation-grand-total-tile")).toContainText(fmt(q2.totals.grandTotal!));
 
     // A recompute (API) makes the design-changed banner show; Refresh (UI) clears it and keeps the inputs
     const rc = await as.admin.post(T(c, `/projects/${projectId}/recompute`));
@@ -96,14 +96,14 @@ test("J13: submitted design -> Create quotation -> edit inputs -> Refresh -> PDF
     await expect(page.getByTestId("quotation-banner-design")).toHaveCount(0);
     const q3 = (await getJson<{ quotation: Q }>(as.admin, T(c, `/projects/${projectId}/quotation`))).quotation;
     expect(q3.designChanged).toBe(false);
-    expect(q3.transport).toBe("500.00");
+    expect(q3.extraCharges[0]).toMatchObject({ label: "Transport", amount: "500.00" });
 
     // PDF (UI)
     const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export PDF" }).click()]);
     expect(download.suggestedFilename()).toBe(`quotation-${q.number}.pdf`);
     const text = fs.readFileSync((await download.path())!).toString("latin1");
     expect(text.includes("FlateDecode"), "uncompressed PDF").toBe(false);
-    const missing = [q.number, `AED ${fmt(q3.totals.grandTotal)}`, ...q3.lines.map((l) => l.code)].filter((t) => !text.includes(t));
+    const missing = [q.number, `AED ${fmt(q3.totals.grandTotal!)}`, ...q3.lines.map((l) => l.code)].filter((t) => !text.includes(t));
     expect(missing, "tokens missing from the PDF").toEqual([]);
     expect(await settledProblems(o)).toEqual([]);
   });

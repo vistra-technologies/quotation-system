@@ -53,7 +53,7 @@ test("editLinePrice: sets one line and its amount, leaves the others; reads the 
   // The stored copy decides: min 2400 stays the floor even if the live price changed since (nothing here reads Inventory).
   assert.equal(editLinePrice(lines, "A", 230000).ok, false);
   // totals follow the new amounts
-  assert.equal(computeTotals({ lines: r.lines, transport: 0, otherCharges: 0, discountType: "PERCENT", discount: 0, taxHundredths: 0 }).grandTotal, 500000 + 795000);
+  assert.equal(computeTotals({ lines: r.lines, extraCharges: [], discountType: "PERCENT", discount: 0, taxHundredths: 0 }).grandTotal, 500000 + 795000);
 });
 
 test("editLinePrice: amount rounds half up (1.5 x 10.01)", () => {
@@ -83,10 +83,39 @@ test("linePriceProblem: invalid text, out of range, fits; separators are accepte
   assert.equal(linePriceProblem(line, "2,651").problem, "range");
 });
 
+test("checkLinePrice with null range (Q-D49): accepts any value > 0, refuses 0 or negative", () => {
+  const noDefault: QuotationLine = {
+    code: "X", name: "X name", slot: "GLASS", unit: "pieces", perUnitQuantity: 1, quantity: 1,
+    defaultPrice: null, minPrice: null, allowAbove: null, unitPrice: null, amount: null,
+  };
+  assert.equal(checkLinePrice(noDefault, 1), null); // 0.01 is fine
+  assert.equal(checkLinePrice(noDefault, 99999999), null); // very large is fine
+  assert.ok(checkLinePrice(noDefault, 0) !== null); // zero refused
+  assert.ok(checkLinePrice(noDefault, -1) !== null); // negative refused
+});
+
+test("lineRange with null-range line: min is 0.01, max is null (no upper limit)", () => {
+  const noDefault: QuotationLine = {
+    code: "X", name: "X name", slot: "GLASS", unit: "pieces", perUnitQuantity: 1, quantity: 1,
+    defaultPrice: null, minPrice: null, allowAbove: null, unitPrice: null, amount: null,
+  };
+  assert.deepEqual(lineRange(noDefault as unknown as Parameters<typeof lineRange>[0]), { min: "0.01", max: null });
+});
+
+test("resetLinePrice for a no-default line returns null unitPrice and amount (Q-D49)", () => {
+  const noDefault: QuotationLine = {
+    code: "X", name: "X name", slot: "GLASS", unit: "pieces", perUnitQuantity: 1, quantity: 1,
+    defaultPrice: null, minPrice: null, allowAbove: null, unitPrice: "2500.00", amount: "2500.00",
+  };
+  const r = resetLinePrice([noDefault], "X");
+  assert.ok(r.ok);
+  if (r.ok) assert.deepEqual([r.lines[0].unitPrice, r.lines[0].amount], [null, null]);
+});
+
 test("serializeQuotation carries the quoting user's name (M-1), null when unknown", () => {
   const row: QuotationRow = {
     id: "q", projectId: "p", externalCompanyId: null, createdByUserId: "u", quotationNumber: 1, status: "DRAFT", currency: "INR",
-    lines: [L("A", 1)], transport: "0", otherCharges: "0", discount: "0", discountType: "PERCENT", discountAppliedAt: null, taxPercent: "0",
+    lines: [L("A", 1)], extraCharges: [], discount: "0", discountType: "PERCENT", discountAppliedAt: null, taxPercent: "0",
     subtotal: "0", grandTotal: "0", pricedAt: new Date(0), quantitiesAt: new Date(0), validUntil: new Date(9e12), createdAt: new Date(0), updatedAt: new Date(0),
   };
   const ctx = { projectCurrency: "INR", calcComputedAt: null, now: new Date(1e12), showRange: true };

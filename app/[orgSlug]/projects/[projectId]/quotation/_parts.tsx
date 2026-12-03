@@ -18,6 +18,7 @@ import {
   linePriceProblem,
   priceUnit,
   quantityParts,
+  sectionHasUnpriced,
   sectionTotalCents,
   sectionsOf,
   type ChargesForm,
@@ -86,6 +87,9 @@ export interface HeaderProps {
   refreshDisabled: boolean;
   busy: boolean;
   exporting: boolean;
+  /** PDF export is disabled while any line is unpriced (Q-D53). */
+  pdfDisabled?: boolean;
+  pdfDisabledTitle?: string;
   onRefresh: () => void;
   onReset: () => void;
   onRenew: () => void;
@@ -164,7 +168,7 @@ export function QuotationHeader(p: HeaderProps) {
               {t("actionRenew")}
             </button>
           ) : null}
-          <button type="button" disabled={p.exporting} onClick={p.onExport} className={C.btnP}>
+          <button type="button" disabled={p.exporting || p.pdfDisabled} title={p.pdfDisabled ? p.pdfDisabledTitle : undefined} onClick={p.onExport} className={C.btnP}>
             <DownloadIcon />
             {p.exporting ? t("exporting") : t("actionExportPdf")}
           </button>
@@ -277,8 +281,10 @@ function Tile({ label, value, unit, sub, hi, testId }: { label: string; value: s
 
 export function QuotationKpis({ q, kpis, sectionCount }: { q: QuotationDto; kpis: Kpis | null; sectionCount: number }) {
   const t = useTranslations("quotation");
-  const sub =
-    q.discountType === "PERCENT"
+  const incomplete = q.totals.incomplete;
+  const sub = incomplete
+    ? t("nLinesNoPrice", { count: q.totals.unpricedCount })
+    : q.discountType === "PERCENT"
       ? t("kpiAfterPercent", { discount: stripZeros(q.discount), tax: stripZeros(q.taxPercent) })
       : t("kpiAfterFixed", { tax: stripZeros(q.taxPercent) });
   return (
@@ -290,7 +296,14 @@ export function QuotationKpis({ q, kpis, sectionCount }: { q: QuotationDto; kpis
         </>
       ) : null}
       <Tile label={t("kpiLines")} value={String(q.lines.length)} unit={t("kpiItems")} sub={t("kpiSections", { count: sectionCount })} />
-      <Tile testId="quotation-grand-total-tile" hi label={t("kpiGrandTotal")} value={formatMoney(q.totals.grandTotal)} unit={q.currency} sub={sub} />
+      <Tile
+        testId="quotation-grand-total-tile"
+        hi
+        label={t("kpiGrandTotal")}
+        value={incomplete ? t("notPriced") : formatMoney(q.totals.grandTotal)}
+        unit={incomplete ? "" : q.currency}
+        sub={sub}
+      />
     </div>
   );
 }
@@ -442,10 +455,19 @@ function LinePopover({ line, currency, edit }: { line: EditableLine; currency: s
 /**
  * The Unit price cell. Always the bold amount plus the muted currency/unit, never the range (Q-D34). Staff with
  * APPLY_DISCOUNT additionally get the Edited tag, the per-line Reset icon (edited lines) and the pencil that opens the popover.
+ * When unitPrice is null (Q-D49): "No price" tag shown; pencil opens popover to enter a price.
  */
 function UnitPriceCell({ line, currency, edit }: { line: QuotationDto["lines"][number]; currency: string; edit: LineEditCtl | null }) {
   const t = useTranslations("quotation");
-  const amount = (
+  const isUnpriced = line.unitPrice === null;
+  const amount = isUnpriced ? (
+    <span
+      data-testid="quotation-line-no-price"
+      className="inline-flex h-[18px] items-center rounded-[4px] bg-status-failed-bg px-1.5 text-[10.5px] font-extrabold text-status-failed-text"
+    >
+      {t("noPrice")}
+    </span>
+  ) : (
     <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
       <span className="font-extrabold tabular-nums text-text-heading">{formatMoney(line.unitPrice)}</span>
       <span className="text-[11.5px] text-text-muted">{currency}/{priceUnit(line)}</span>
@@ -537,13 +559,17 @@ export function QuotationLines({ q, snapshot, edit = null }: { q: QuotationDto; 
                     <td className={C.td}>
                       <UnitPriceCell line={line} currency={q.currency} edit={edit} />
                     </td>
-                    <td className={`${C.td} whitespace-nowrap text-right font-semibold tabular-nums text-text-heading`}>{formatMoney(line.amount)}</td>
+                    <td className={`${C.td} whitespace-nowrap text-right font-semibold tabular-nums text-text-heading`}>
+                      {line.amount !== null ? formatMoney(line.amount) : <span className="text-text-muted">{t("notPriced")}</span>}
+                    </td>
                   </tr>
                 );
               })}
               <tr>
                 <td colSpan={5} className={C.tdTot}>{t("sectionTotal", { title: sec.title })}</td>
-                <td className={`${C.tdTot} text-right tabular-nums`}>{formatCents(sectionTotalCents(sec.lines))}</td>
+                <td className={`${C.tdTot} text-right tabular-nums`}>
+                  {sectionHasUnpriced(sec.lines) ? <span className="font-normal text-text-muted">{t("notPriced")}</span> : formatCents(sectionTotalCents(sec.lines))}
+                </td>
               </tr>
             </tbody>
           ))}
@@ -630,16 +656,73 @@ export function QuotationTotals({ q, canEdit, edit, onEdit }: { q: QuotationDto;
           <div className="px-4 py-2">
             <div className="flex items-baseline justify-between gap-4 py-1.5 text-[13px]">
               <span>{t("linesTotal")}</span>
-              <span className="tabular-nums">{formatMoney(tt.linesTotal)}</span>
+              <span className="tabular-nums">{tt.incomplete ? t("notPriced") : formatMoney(tt.linesTotal)}</span>
             </div>
-            <div className="flex items-center justify-between gap-3 py-1.5">
-              <label className="text-[13px] font-bold text-text-heading">{t("transport")}</label>
-              <MoneyField label={t("transport")} value={edit.form.transport} suffix={q.currency} disabled={edit.saving} onChange={(v) => edit.setForm({ ...edit.form, transport: v })} />
-            </div>
-            <div className="flex items-center justify-between gap-3 py-1.5">
-              <label className="text-[13px] font-bold text-text-heading">{t("otherCharges")}</label>
-              <MoneyField label={t("otherCharges")} value={edit.form.otherCharges} suffix={q.currency} disabled={edit.saving} onChange={(v) => edit.setForm({ ...edit.form, otherCharges: v })} />
-            </div>
+            {edit.form.extraCharges.map((ec, idx) => {
+              const isFixed = idx < 2;
+              const amtInvalid = !/^\d+(\.\d{1,2})?$/.test(ec.amount.replace(/,/g, "").trim());
+              return (
+                <div key={idx}>
+                  <div className="flex items-center justify-between gap-3 py-1.5">
+                    {isFixed ? (
+                      <span className="text-[13px] font-bold text-text-heading">{ec.label}</span>
+                    ) : (
+                      <input
+                        value={ec.label}
+                        aria-label={t("removeExtraCharge")}
+                        disabled={edit.saving}
+                        maxLength={60}
+                        placeholder="Label"
+                        onChange={(e) => {
+                          const rows = [...edit.form.extraCharges];
+                          rows[idx] = { ...rows[idx], label: e.target.value };
+                          edit.setForm({ ...edit.form, extraCharges: rows });
+                        }}
+                        className={`${C.input} h-8 max-w-[160px]`}
+                      />
+                    )}
+                    <div className="flex items-center gap-2">
+                      <MoneyField
+                        label={ec.label}
+                        value={ec.amount}
+                        suffix={q.currency}
+                        invalid={amtInvalid}
+                        disabled={edit.saving}
+                        onChange={(v) => {
+                          const rows = [...edit.form.extraCharges];
+                          rows[idx] = { ...rows[idx], amount: v };
+                          edit.setForm({ ...edit.form, extraCharges: rows });
+                        }}
+                      />
+                      {!isFixed ? (
+                        <button
+                          type="button"
+                          disabled={edit.saving}
+                          aria-label={t("removeExtraCharge")}
+                          onClick={() => {
+                            const rows = edit.form.extraCharges.filter((_, i) => i !== idx);
+                            edit.setForm({ ...edit.form, extraCharges: rows });
+                          }}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-border text-text-muted hover:bg-bg-hover disabled:opacity-50"
+                        >
+                          &times;
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            {edit.form.extraCharges.length < 22 ? (
+              <button
+                type="button"
+                disabled={edit.saving}
+                onClick={() => edit.setForm({ ...edit.form, extraCharges: [...edit.form.extraCharges, { label: "", amount: "0.00" }] })}
+                className="mt-0.5 pb-1 text-xs font-bold text-primary hover:underline disabled:opacity-50"
+              >
+                + {t("addCost")}
+              </button>
+            ) : null}
             <div className="flex items-center justify-between gap-3 py-1.5">
               <label className="text-[13px] font-bold text-text-heading">{t("discount")}</label>
               <div className="flex items-center gap-2">
@@ -668,18 +751,28 @@ export function QuotationTotals({ q, canEdit, edit, onEdit }: { q: QuotationDto;
         ) : (
           <>
             <dl className="px-4 py-2 text-text-body">
-              {row(t("linesTotal"), formatMoney(tt.linesTotal))}
-              {row(t("transport"), formatMoney(q.transport))}
-              {row(t("otherCharges"), formatMoney(q.otherCharges))}
-              {row(t("subtotal"), formatMoney(tt.subtotal), "mt-1 border-t border-border pt-2.5 font-extrabold text-text-heading", "totals-subtotal")}
-              {row(discountLabel, `−${formatMoney(tt.discountAmount)}`)}
-              {row(t("taxWithPercent", { percent: stripZeros(q.taxPercent) }), `+${formatMoney(tt.taxAmount)}`)}
+              {row(t("linesTotal"), tt.incomplete ? t("notPriced") : formatMoney(tt.linesTotal))}
+              {q.extraCharges.map((ec, i) => (
+                <div key={i} className="flex items-baseline justify-between gap-4 py-1.5">
+                  <dt className="text-[13px]">{ec.label}</dt>
+                  <dd className="text-[13px] tabular-nums">{formatMoney(ec.amount)}</dd>
+                </div>
+              ))}
+              {row(t("subtotal"), tt.incomplete ? t("notPriced") : formatMoney(tt.subtotal), "mt-1 border-t border-border pt-2.5 font-extrabold text-text-heading", "totals-subtotal")}
+              {row(discountLabel, tt.incomplete ? t("notPriced") : `−${formatMoney(tt.discountAmount)}`)}
+              {row(t("taxWithPercent", { percent: stripZeros(q.taxPercent) }), tt.incomplete ? t("notPriced") : `+${formatMoney(tt.taxAmount)}`)}
             </dl>
             <div className="flex items-baseline justify-between gap-4 rounded-b-md border-t border-primary-soft bg-primary-softer px-4 py-3">
               <span className="text-sm font-extrabold text-text-heading">{t("grandTotal")}</span>
               <span className="inline-flex items-baseline gap-1.5">
-                <span data-testid="totals-grand" className="text-lg font-extrabold tabular-nums text-text-heading">{formatMoney(tt.grandTotal)}</span>
-                <span className="text-[12.5px] text-text-muted">{q.currency}</span>
+                {tt.incomplete ? (
+                  <span data-testid="totals-grand" className="text-lg font-extrabold text-text-muted">{t("notPriced")}</span>
+                ) : (
+                  <>
+                    <span data-testid="totals-grand" className="text-lg font-extrabold tabular-nums text-text-heading">{formatMoney(tt.grandTotal)}</span>
+                    <span className="text-[12.5px] text-text-muted">{q.currency}</span>
+                  </>
+                )}
               </span>
             </div>
           </>

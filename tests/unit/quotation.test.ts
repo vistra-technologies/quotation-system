@@ -52,14 +52,22 @@ test("buildLines prices every line at the Inventory max with unitPrice = default
   assert.deepEqual(r.lines[0], {
     code: "A", name: "A name", slot: "GLASS", unit: "pieces", perUnitQuantity: 3, quantity: 2,
     defaultPrice: "2800.00", minPrice: "2400.00", allowAbove: true, unitPrice: "2800.00", amount: "5600.00",
+    key: "A", source: "MATERIAL",
   });
   assert.equal(r.lines[1].amount, "15.02"); // 1.5 x 10.01
   assert.equal(anyLineEdited(r.lines), false);
 });
 
-test("buildLines: any unpriced code blocks, listing each once with its name (Q-D6)", () => {
+test("buildLines: unpriced code creates a null-priced line instead of blocking (Q-D49)", () => {
   const r = buildLines([m("A", 1), m("B", 1), m("C", 1), m("B", 2)], prices({ A: [100, 100] }));
-  assert.deepEqual(r, { ok: false, missing: [{ code: "B", name: "B name" }, { code: "C", name: "C name" }] });
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  // B appears twice but is a single code repeated; both B entries get null lines
+  assert.equal(r.lines.length, 4);
+  assert.equal(r.lines[1].unitPrice, null);
+  assert.equal(r.lines[1].amount, null);
+  assert.equal(r.lines[1].defaultPrice, null);
+  assert.equal(r.lines[2].unitPrice, null); // C
 });
 
 function line(code: string, quantity: number, unit: string, def: string, min: string, allowAbove = false): QuotationLine {
@@ -79,34 +87,55 @@ test("refreshLines (same currency): existing codes keep price and range, new cod
   assert.deepEqual([r.lines[1].unitPrice, r.lines[1].amount], ["50.00", "100.00"]);
 });
 
-test("refreshLines: only NEW codes need a price (an existing code without a current price is fine); a new unpriced code blocks", () => {
+test("refreshLines: an existing code without a current price is kept; a new code without a price gets a null line (Q-D49, S40-D7)", () => {
   const existing = [line("A", 1, "10.00", "10.00", "5.00")];
   assert.equal(refreshLines([m("A", 1)], existing, prices({}), false).ok, true);
-  assert.deepEqual(refreshLines([m("A", 1), m("N", 1)], existing, prices({}), false), { ok: false, missing: [{ code: "N", name: "N name" }] });
+  const rNew = refreshLines([m("A", 1), m("N", 1)], existing, prices({}), false);
+  assert.equal(rNew.ok, true);
+  if (!rNew.ok) return;
+  assert.equal(rNew.lines[1].unitPrice, null); // new code N has no price: null line
+  assert.equal(rNew.lines[1].amount, null);
 });
 
-test("refreshLines (currency changed): every line at the current max, edits replaced; any unpriced code blocks", () => {
+test("refreshLines: a kept null-priced line that now has a price takes it (S40-D7)", () => {
+  // Existing line is null-priced; item now has a price => upgrade to priced
+  const nullLine: QuotationLine = { code: "A", name: "A name", slot: "GLASS", unit: "pieces", perUnitQuantity: 3, quantity: 1, defaultPrice: null, minPrice: null, allowAbove: null, unitPrice: null, amount: null };
+  const r = refreshLines([m("A", 2)], [nullLine], prices({ A: [30000, 20000, true] }), false);
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  assert.equal(r.lines[0].unitPrice, "300.00"); // upgraded
+  assert.equal(r.lines[0].quantity, 2); // new quantity from list
+});
+
+test("refreshLines (currency changed): every line at the current max, edits replaced; unpriced code stays null (Q-D49)", () => {
   const existing = [line("A", 1, "2500.00", "2800.00", "2400.00")];
   const r = refreshLines([m("A", 1)], existing, prices({ A: [30000, 20000, true] }), true);
   assert.equal(r.ok, true);
   if (r.ok) assert.deepEqual([r.lines[0].unitPrice, r.lines[0].defaultPrice, r.lines[0].minPrice, r.lines[0].allowAbove], ["300.00", "300.00", "200.00", true]);
-  assert.deepEqual(refreshLines([m("A", 1)], existing, prices({}), true), { ok: false, missing: [{ code: "A", name: "A name" }] });
+  // currency changed + no price => null line (not blocked)
+  const nullRefresh = refreshLines([m("A", 1)], existing, prices({}), true);
+  assert.equal(nullRefresh.ok, true);
+  if (nullRefresh.ok) assert.equal(nullRefresh.lines[0].unitPrice, null);
 });
 
-test("repriceLines: stored quantities at current Inventory values, edits discarded; missing blocks", () => {
+test("repriceLines: stored quantities at current Inventory values, edits discarded; lines with no price are left untouched (S40-D7)", () => {
   const existing = [line("A", 4, "2500.00", "2800.00", "2400.00")];
   const r = repriceLines(existing, prices({ A: [300000, 250000] }));
   assert.equal(r.ok, true);
   if (r.ok) assert.deepEqual([r.lines[0].unitPrice, r.lines[0].defaultPrice, r.lines[0].amount, r.lines[0].quantity], ["3000.00", "3000.00", "12000.00", 4]);
-  assert.deepEqual(repriceLines(existing, prices({})), { ok: false, missing: [{ code: "A", name: "A name" }] });
+  // No price: line is left untouched (not blocked), returns ok:true (Q-D49)
+  const unchanged = repriceLines(existing, prices({}));
+  assert.equal(unchanged.ok, true);
+  if (unchanged.ok) assert.deepEqual([unchanged.lines[0].unitPrice, unchanged.lines[0].unitPrice], ["2500.00", "2500.00"]);
 });
 
 // ─── totals (Unit AC1) ──────────────────────────────────────────────────────────────────────────────────
 
-const lines = (...amounts: string[]) => amounts.map((amount) => ({ amount }));
+const lines = (...amounts: string[]) => amounts.map((amount) => ({ amount, unitPrice: amount }));
 
-test("totals chain: lines + transport + other = subtotal; percent discount of the subtotal; tax on the discounted amount", () => {
-  const t = computeTotals({ lines: lines("1000.00", "500.50"), transport: 10000, otherCharges: 5050, discountType: "PERCENT", discount: 1000, taxHundredths: 1800 });
+test("totals chain: lines + extraCharges = subtotal; percent discount of the subtotal; tax on the discounted amount (Q-D41)", () => {
+  const extra = [{ label: "Transport", amount: "100.00" }, { label: "Other", amount: "50.50" }];
+  const t = computeTotals({ lines: lines("1000.00", "500.50"), extraCharges: extra, discountType: "PERCENT", discount: 1000, taxHundredths: 1800 });
   assert.equal(t.linesTotal, 150050);
   assert.equal(t.subtotal, 165100);
   assert.equal(t.discountAmount, 16510); // 10 % of 1651.00
@@ -116,18 +145,34 @@ test("totals chain: lines + transport + other = subtotal; percent discount of th
 });
 
 test("totals: fixed discount; capped at the subtotal on recompute (S38-7); zero everything", () => {
-  assert.equal(computeTotals({ lines: lines("100.00"), transport: 0, otherCharges: 0, discountType: "FIXED", discount: 3000, taxHundredths: 0 }).grandTotal, 7000);
-  const capped = computeTotals({ lines: lines("100.00"), transport: 0, otherCharges: 0, discountType: "FIXED", discount: 99900, taxHundredths: 500 });
+  assert.equal(computeTotals({ lines: lines("100.00"), extraCharges: [], discountType: "FIXED", discount: 3000, taxHundredths: 0 }).grandTotal, 7000);
+  const capped = computeTotals({ lines: lines("100.00"), extraCharges: [], discountType: "FIXED", discount: 99900, taxHundredths: 500 });
   assert.deepEqual([capped.discountAmount, capped.discountedAmount, capped.taxAmount, capped.grandTotal], [10000, 0, 0, 0]);
   assert.equal(discountAmountOf("FIXED", 10000, 10000), 10000);
-  assert.equal(computeTotals({ lines: [], transport: 0, otherCharges: 0, discountType: "PERCENT", discount: 0, taxHundredths: 0 }).grandTotal, 0);
+  assert.equal(computeTotals({ lines: [], extraCharges: [], discountType: "PERCENT", discount: 0, taxHundredths: 0 }).grandTotal, 0);
+});
+
+test("totals: null-priced line makes incomplete=true, all numeric totals null (S40-D11)", () => {
+  const nullLine = { amount: null, unitPrice: null };
+  const t = computeTotals({ lines: [nullLine, { amount: "100.00", unitPrice: "100.00" }], extraCharges: [{ label: "T", amount: "50.00" }], discountType: "PERCENT", discount: 0, taxHundredths: 0 });
+  assert.equal(t.incomplete, true);
+  assert.equal(t.unpricedCount, 1);
+  assert.equal(t.linesTotal, null);
+  assert.equal(t.subtotal, null);
+  assert.equal(t.grandTotal, null);
+});
+
+test("totals: extraCharges summed via decimalToCents (no float math, Q-D5)", () => {
+  const extra = [{ label: "T", amount: "1500.00" }, { label: "I", amount: "0.00" }, { label: "Crane", amount: "250.50" }];
+  const t = computeTotals({ lines: lines("0.00"), extraCharges: extra, discountType: "PERCENT", discount: 0, taxHundredths: 0 });
+  assert.equal(t.subtotal, 175050); // 0 + 150000 + 0 + 25050
 });
 
 test("totals are summed from the rounded line amounts, not recomputed from quantities", () => {
   // 3 lines at 0.005 x 1 each round to 0.01 apiece: the sum is 0.03 (a raw sum would be 0.015)
   const built = buildLines([m("A", 0.005), m("B", 0.005), m("C", 0.005)], prices({ A: [100, 100], B: [100, 100], C: [100, 100] }));
   assert.equal(built.ok, true);
-  if (built.ok) assert.equal(computeTotals({ lines: built.lines, transport: 0, otherCharges: 0, discountType: "PERCENT", discount: 0, taxHundredths: 0 }).linesTotal, 3);
+  if (built.ok) assert.equal(computeTotals({ lines: built.lines, extraCharges: [], discountType: "PERCENT", discount: 0, taxHundredths: 0 }).linesTotal, 3);
 });
 
 // ─── meta (Unit AC8) ────────────────────────────────────────────────────────────────────────────────────
@@ -164,19 +209,28 @@ test("isDesignChanged: no calculation, or computed after the last pricing (S38-6
 
 // ─── PATCH inputs ───────────────────────────────────────────────────────────────────────────────────────
 
-test("parseQuotationPatch: valid subsets, strict keys and ranges", () => {
-  assert.deepEqual(parseQuotationPatch({ transport: "100.5", otherCharges: 20, discount: 10, discountType: "PERCENT", taxPercent: "18" }), {
-    ok: true, patch: { transport: 10050, otherCharges: 2000, discount: 1000, discountType: "PERCENT", taxHundredths: 1800 },
+test("parseQuotationPatch: valid subsets, strict keys and ranges (Q-D41 extraCharges)", () => {
+  const validExtra = [{ label: "Transport", amount: "100.50" }, { label: "Installation", amount: "0.00" }];
+  assert.deepEqual(parseQuotationPatch({ extraCharges: validExtra, discount: 10, discountType: "PERCENT", taxPercent: "18" }), {
+    ok: true, patch: { extraCharges: validExtra, discount: 1000, discountType: "PERCENT", taxHundredths: 1800 },
   });
-  const bad: unknown[] = [null, [], "x", {}, { foo: 1 }, { transport: -1 }, { transport: "1.005" }, { taxPercent: 100.01 }, { discountType: "AMOUNT" }, { discount: "x" }, { otherCharges: 1e21 }];
+  // old transport/otherCharges keys are rejected (400 unknown field)
+  assert.equal(parseQuotationPatch({ transport: "100.5" }).ok, false);
+  assert.equal(parseQuotationPatch({ otherCharges: 20 }).ok, false);
+  // first two rows must be Transport / Installation (case-sensitive)
+  assert.equal(parseQuotationPatch({ extraCharges: [{ label: "Freight", amount: "0.00" }, { label: "Installation", amount: "0.00" }] }).ok, false);
+  assert.equal(parseQuotationPatch({ extraCharges: [{ label: "Transport", amount: "-1.00" }, { label: "Installation", amount: "0.00" }] }).ok, false);
+  const bad: unknown[] = [null, [], "x", {}, { foo: 1 }, { taxPercent: 100.01 }, { discountType: "AMOUNT" }, { discount: "x" }];
   for (const b of bad) assert.equal(parseQuotationPatch(b).ok, false, JSON.stringify(b));
 });
 
-test("checkDiscount: fixed above the subtotal refused (equal fits, message names the subtotal); percent above 100 refused", () => {
-  assert.equal(checkDiscount("FIXED", 10000, 10000), null);
-  assert.equal(checkDiscount("FIXED", 10001, 10000), "The discount cannot exceed the subtotal (100.00)");
-  assert.equal(checkDiscount("PERCENT", 10000, 0), null);
-  assert.match(checkDiscount("PERCENT", 10001, 0) ?? "", /100/);
+test("checkDiscount: fixed above the subtotal refused (equal fits, message names the subtotal); percent above 100 refused; incomplete skips the cap (S40-D12)", () => {
+  assert.equal(checkDiscount("FIXED", 10000, 10000, false), null);
+  assert.equal(checkDiscount("FIXED", 10001, 10000, false), "The discount cannot exceed the subtotal (100.00)");
+  assert.equal(checkDiscount("PERCENT", 10000, 0, false), null);
+  assert.match(checkDiscount("PERCENT", 10001, 0, false) ?? "", /100/);
+  // while incomplete: cap is skipped regardless of discount amount
+  assert.equal(checkDiscount("FIXED", 99999, 100, true), null);
 });
 
 // ─── problem report + view ──────────────────────────────────────────────────────────────────────────────
@@ -196,7 +250,8 @@ function row(over: Partial<QuotationRow> = {}): QuotationRow {
   return {
     id: "q1", projectId: "p1", externalCompanyId: null, createdByUserId: "u1", quotationNumber: 3, status: "DRAFT", currency: "INR",
     lines: [line("A", 2, "2500.00", "2800.00", "2400.00")].map((l) => ({ ...l, amount: "5000.00" })),
-    transport: "0", otherCharges: "0", discount: "0", discountType: "PERCENT", discountAppliedAt: null, taxPercent: "0",
+    extraCharges: [],
+    discount: "0", discountType: "PERCENT", discountAppliedAt: null, taxPercent: "0",
     subtotal: "5000", grandTotal: "5000",
     pricedAt: new Date("2026-11-20T10:00:00Z"), quantitiesAt: new Date("2026-11-20T10:00:00Z"), validUntil: new Date("2026-12-20T10:00:00Z"),
     createdAt: new Date("2026-11-20T10:00:00Z"), updatedAt: new Date("2026-11-20T10:00:00Z"),
@@ -211,7 +266,7 @@ test("serializeQuotation: number, derived status and flags, 2 dp strings, totals
   assert.equal(v.currencyDiffers, true);
   assert.equal(v.designChanged, true);
   assert.equal(v.anyLineEdited, true);
-  assert.equal(v.transport, "0.00");
+  assert.deepEqual(v.extraCharges, []);
   assert.equal(v.totals.grandTotal, "5000.00");
 });
 

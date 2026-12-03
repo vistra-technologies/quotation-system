@@ -124,6 +124,7 @@ export async function renderQuotationPdf(input: QuotationPdfInput): Promise<jsPD
   const tableEnd = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
   const totalsWidth = 230;
   const lastIndex = input.totals.length - 1;
+  const subtotalIndex = input.subtotalIndex;
   autoTable(doc, {
     startY: tableEnd + 14,
     margin: { left: pageWidth - MARGIN - totalsWidth, right: MARGIN, top: 50, bottom: 60 },
@@ -133,7 +134,7 @@ export async function renderQuotationPdf(input: QuotationPdfInput): Promise<jsPD
     columnStyles: { 1: { halign: "right" } },
     rowPageBreak: "avoid",
     didParseCell: (data) => {
-      if (data.row.index === 3) {
+      if (data.row.index === subtotalIndex) {
         data.cell.styles.fontStyle = "bold";
         data.cell.styles.textColor = [27, 40, 30];
       }

@@ -2541,8 +2541,12 @@ test.describe("Stage 38 B2: Summary missing-price notice", () => {
       if (n === 0) {
         await expect(notice).toHaveCount(0);
       } else {
-        await expect(notice).toContainText(`${n === 1 ? "1 item has" : `${n} items have`} no ${calc.missingPrices.currency} price; a quotation can't be made yet.`);
-        await expect(notice.getByRole("link", { name: "Open Inventory" })).toHaveAttribute("href", /\/admin\/inventory$/);
+        // Q-D57: notice copy changed from "can't be made yet" to "price it on the Quotation"
+        const cur = calc.missingPrices.currency;
+        await expect(notice).toContainText(n === 1 ? `1 item has no ${cur} price` : `${n} items have no ${cur} price`);
+        await expect(notice).toContainText(n === 1 ? "price it on the Quotation." : "price them on the Quotation.");
+        // Q-D57: deep-link to the Unpriced tab
+        await expect(notice.getByRole("link", { name: "Open Inventory" })).toHaveAttribute("href", /\/admin\/inventory\?price=unpriced$/);
         expect((await notice.textContent()) ?? "").not.toMatch(/[–—]/);
       }
     });

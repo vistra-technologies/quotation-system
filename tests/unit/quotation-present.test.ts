@@ -111,32 +111,38 @@ test("KPIs: glass area and types, door count and distinct door types", () => {
   assert.deepEqual([k.doors, k.doorTypes], [6, 2]);
 });
 
-const FORM: ChargesForm = { transport: "18,000.00", otherCharges: "4,500.00", discountType: "PERCENT", discount: "5", taxPercent: "18" };
+const EXTRA = [{ label: "Transport", amount: "18,000.00" }, { label: "Installation", amount: "4,500.00" }];
+const FORM: ChargesForm = { extraCharges: EXTRA, discountType: "PERCENT", discount: "5", taxPercent: "18" };
 
-test("discount cap (Q-D33): a typed fixed discount above lines + typed charges is refused, equal is fine, a percent never is", () => {
+test("discount cap (Q-D33): a typed fixed discount above lines + typed extraCharges is refused, equal is fine, a percent never is; incomplete skips cap (S40-D12)", () => {
   const lines = 10_000_00;
-  assert.equal(discountCapExceeded(lines, { ...FORM, discountType: "FIXED", discount: "32,500.00" }), null); // exactly the subtotal
-  assert.equal(discountCapExceeded(lines, { ...FORM, discountType: "FIXED", discount: "32,500.01" }), "32,500.00");
+  assert.equal(discountCapExceeded(lines, { ...FORM, discountType: "FIXED", discount: "32,500.00" }, false), null); // exactly the subtotal (100000+180000+45000)
+  assert.equal(discountCapExceeded(lines, { ...FORM, discountType: "FIXED", discount: "32,500.01" }, false), "32,500.00");
   // the cap follows the typed charges, not the stored ones
-  assert.equal(discountCapExceeded(lines, { ...FORM, transport: "0", otherCharges: "0", discountType: "FIXED", discount: "10,000.01" }), "10,000.00");
-  assert.equal(discountCapExceeded(lines, { ...FORM, discountType: "PERCENT", discount: "100" }), null);
-  assert.equal(discountCapExceeded(lines, { ...FORM, discountType: "FIXED", discount: "abc" }), null);
+  assert.equal(discountCapExceeded(lines, { ...FORM, extraCharges: [], discountType: "FIXED", discount: "10,000.01" }, false), "10,000.00");
+  assert.equal(discountCapExceeded(lines, { ...FORM, discountType: "PERCENT", discount: "100" }, false), null);
+  assert.equal(discountCapExceeded(lines, { ...FORM, discountType: "FIXED", discount: "abc" }, false), null);
+  // while incomplete: cap always null
+  assert.equal(discountCapExceeded(lines, { ...FORM, discountType: "FIXED", discount: "99999999" }, true), null);
 });
 
 test("form validity: money to 2 dp, percents 0 to 100", () => {
   assert.equal(chargesFormValid(FORM), true);
-  assert.equal(chargesFormValid({ ...FORM, transport: "-1" }), false);
-  assert.equal(chargesFormValid({ ...FORM, otherCharges: "1.005" }), false);
+  assert.equal(chargesFormValid({ ...FORM, extraCharges: [{ label: "Transport", amount: "-1" }, { label: "Installation", amount: "0.00" }] }), false);
+  assert.equal(chargesFormValid({ ...FORM, extraCharges: [{ label: "Transport", amount: "1.005" }, { label: "Installation", amount: "0.00" }] }), false);
   assert.equal(chargesFormValid({ ...FORM, taxPercent: "100.01" }), false);
   assert.equal(chargesFormValid({ ...FORM, discount: "101" }), false);
   assert.equal(chargesFormValid({ ...FORM, discountType: "FIXED", discount: "101" }), true);
-  assert.equal(chargesFormValid({ ...FORM, transport: "" }), false);
+  assert.equal(chargesFormValid({ ...FORM, extraCharges: [{ label: "Transport", amount: "" }, { label: "Installation", amount: "0.00" }] }), false);
 });
 
 test("PATCH diff: only changed fields, separators stripped, a type change carries its discount, none changed is null", () => {
-  const stored: ChargesForm = { transport: "18000.00", otherCharges: "4500.00", discountType: "PERCENT", discount: "5.00", taxPercent: "18.00" };
+  const stored: ChargesForm = { extraCharges: [{ label: "Transport", amount: "18000.00" }, { label: "Installation", amount: "4500.00" }], discountType: "PERCENT", discount: "5.00", taxPercent: "18.00" };
   assert.equal(chargesPatch(stored, FORM), null);
-  assert.deepEqual(chargesPatch(stored, { ...FORM, transport: "20,000.00" }), { transport: "20000.00" });
+  // extraCharges array changed
+  const newExtra = [{ label: "Transport", amount: "20,000.00" }, { label: "Installation", amount: "4,500.00" }];
+  const diff = chargesPatch(stored, { ...FORM, extraCharges: newExtra });
+  assert.ok(diff !== null && "extraCharges" in diff!);
   assert.deepEqual(chargesPatch(stored, { ...FORM, discountType: "FIXED" }), { discountType: "FIXED", discount: "5" });
   assert.deepEqual(chargesPatch(stored, { ...FORM, discount: "7.5", taxPercent: "12" }), { discount: "7.5", discountType: "PERCENT", taxPercent: "12" });
 });

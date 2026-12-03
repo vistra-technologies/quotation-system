@@ -188,7 +188,7 @@ export default async function SummaryPage({
               >
                 <span className="font-bold">{tn("missingPrices", { count: missing, currency: calc.missingPrices.currency })}</span>
                 {canManagePricing ? (
-                  <Link href={`${base}/admin/inventory`} className="font-bold underline underline-offset-2">
+                  <Link href={`${base}/admin/inventory?price=unpriced`} className="font-bold underline underline-offset-2">
                     {tn("openInventory")}
                   </Link>
                 ) : null}
