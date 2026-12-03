@@ -531,7 +531,7 @@ test.describe("Test Org price writers kept in this file", () => {
           await expect(notice).toContainText(text);
           const link = notice.getByRole("link", { name: "Open Inventory" });
           if (who === "distributor") await expect(link).toHaveCount(0);
-          else await expect(link).toHaveAttribute("href", /\/admin\/inventory$/);
+          else await expect(link).toHaveAttribute("href", /\/admin\/inventory\?price=unpriced$/);
         } finally {
           await o.ctx.close();
         }
