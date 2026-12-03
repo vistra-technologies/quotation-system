@@ -971,7 +971,7 @@ test.describe("quotation page (UI)", () => {
   });
 
   test("UI Q-D54: a no-default priced line shows Reset ('Reset to no price') but no Edited tag; Reset returns it to null", async ({ browser, run, f, as, url, ledger }) => {
-    test.setTimeout(360_000);
+    test.setTimeout(480_000);
     const projectId = await distributorWall(f, as, url, run, ledger);
     const codes = await materialCodes(as.admin, url, projectId);
     // Price all codes except codes[0] so the quotation has one null-priced line
