@@ -191,19 +191,20 @@ test("J6: formula set author → assign → new version → assign → what pinn
         expect(v4).toMatchObject({ name, version: 4, locked: false });
         const body4 = structuredClone(v4.body) as Body;
         // Replace profileL and profileI with their four sub-formulas each; update gasket and seal.
-        // Spread the original formula to preserve slot/grain/unit/materialCode; override id/quantity/aggregation.
+        // Spread the original formula to preserve slot/grain/unit/materialCode; override id/quantity, and
+        // explicitly clear aggregation on the bottom entries (pool) while setting perRun on the three edge entries.
         const v4Formulas: Body["formulas"] = [];
         for (const f of body4.formulas) {
           if (f.id === "profileL") {
             v4Formulas.push(
-              { ...f, id: "profileLBottom", quantity: "(partition.widthMm - partition.doorWidthMm) / 1000" },
+              { ...f, id: "profileLBottom", quantity: "(partition.widthMm - partition.doorWidthMm) / 1000", aggregation: undefined },
               { ...f, id: "profileLLeftWallEdge", quantity: "partition.heightMm * partition.leftWallLike / 1000", aggregation: "perRun" },
               { ...f, id: "profileLRightWallEdge", quantity: "partition.heightMm * partition.rightWallLike / 1000", aggregation: "perRun" },
               { ...f, id: "profileLRightGlassCorner", quantity: "partition.heightMm * partition.rightDegree / 1000", aggregation: "perRun" },
             );
           } else if (f.id === "profileI") {
             v4Formulas.push(
-              { ...f, id: "profileIBottom", quantity: "(partition.widthMm - partition.doorWidthMm) / 1000" },
+              { ...f, id: "profileIBottom", quantity: "(partition.widthMm - partition.doorWidthMm) / 1000", aggregation: undefined },
               { ...f, id: "profileILeftWallEdge", quantity: "partition.heightMm * partition.leftWallLike / 1000", aggregation: "perRun" },
               { ...f, id: "profileIRightWallEdge", quantity: "partition.heightMm * partition.rightWallLike / 1000", aggregation: "perRun" },
               { ...f, id: "profileIRightGlassCorner", quantity: "partition.heightMm * partition.rightDegree / 1000", aggregation: "perRun" },
@@ -217,7 +218,15 @@ test("J6: formula set author → assign → new version → assign → what pinn
           }
         }
         body4.formulas = v4Formulas;
-        await json(await sa.patch(`${SA}/formula-sets/${v4.id}`, { data: { body: body4 } }));
+        const patched4 = (await json<{ formulaSet: FormulaSetDetail }>(await sa.patch(`${SA}/formula-sets/${v4.id}`, { data: { body: body4 } }))).formulaSet;
+        // Verify the stored body matches the v7 shape: bottom entries must have no aggregation (pool),
+        // edge entries must carry aggregation "perRun". This distinguishes pool from perRun for the
+        // bottom: pool = ceil(total/perUnit), perRun = sum of ceil(each_partition/perUnit).
+        const pf4 = (patched4.body as Body).formulas;
+        expect(pf4.find((f) => f.id === "profileLBottom")?.aggregation, "profileLBottom must be pool (no aggregation key)").toBeUndefined();
+        expect(pf4.find((f) => f.id === "profileIBottom")?.aggregation, "profileIBottom must be pool (no aggregation key)").toBeUndefined();
+        expect(pf4.find((f) => f.id === "profileLLeftWallEdge")?.aggregation, "profileLLeftWallEdge must be perRun").toBe("perRun");
+        expect(pf4.find((f) => f.id === "profileILeftWallEdge")?.aggregation, "profileILeftWallEdge must be perRun").toBe("perRun");
         expect(await assign(v4.id)).toMatchObject({ activeFormulaSetId: v4.id, formulaSetLabel: `${name} v4` });
 
         // Build the reported room: closed, [PLAIN, PLAIN, Bottom(4000x4000), Left(3000x4000)].
