@@ -107,6 +107,42 @@ test("refreshLines: a kept null-priced line that now has a price takes it (S40-D
   assert.equal(r.lines[0].quantity, 2); // new quantity from list
 });
 
+function nullDefaultLine(code: string, quantity: number, unitPrice: string): QuotationLine {
+  return { code, name: `${code} name`, slot: "GLASS", unit: "pieces", perUnitQuantity: 3, quantity, defaultPrice: null, minPrice: null, allowAbove: null, unitPrice, amount: "0.00", key: code, source: "MATERIAL" };
+}
+
+test("refreshLines: no-default priced line whose item still has no Inventory price — null range preserved, quantity updated (review R1 / Finding 1)", () => {
+  // Scenario: user typed a price on a null-default line; Refresh; item still has no Inventory price.
+  // Before fix: withPrice(0,0,false) would write fake 0.00 range, breaking isLineEdited + popover range check.
+  const existing = [nullDefaultLine("A", 1, "2500.00")];
+  const r = refreshLines([m("A", 3)], existing, prices({}), false);
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  const a = r.lines[0];
+  assert.equal(a.unitPrice, "2500.00"); // typed price preserved
+  assert.equal(a.defaultPrice, null);   // null range preserved — not "0.00"
+  assert.equal(a.minPrice, null);
+  assert.equal(a.allowAbove, null);
+  assert.equal(a.quantity, 3);          // quantity updated from list
+  assert.equal(a.amount, "7500.00");    // amount recalculated at new quantity
+  assert.equal(isLineEdited(a), false); // NOT marked Edited (Q-D54: false when defaultPrice null)
+});
+
+test("refreshLines: no-default priced line whose item gets a price — takes the new Inventory range (S40-D7)", () => {
+  // Same scenario but now Inventory has a price for the item: the line takes the new range.
+  const existing = [nullDefaultLine("A", 1, "2500.00")];
+  const r = refreshLines([m("A", 2)], existing, prices({ A: [30000, 20000, true] }), false);
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  const a = r.lines[0];
+  assert.equal(a.unitPrice, "2500.00"); // typed price kept
+  assert.equal(a.defaultPrice, "300.00"); // new Inventory range adopted
+  assert.equal(a.minPrice, "200.00");
+  assert.equal(a.allowAbove, true);
+  assert.equal(a.quantity, 2);
+  assert.equal(isLineEdited(a), true); // 2500 ≠ 300 → Edited
+});
+
 test("refreshLines (currency changed): every line at the current max, edits replaced; unpriced code stays null (Q-D49)", () => {
   const existing = [line("A", 1, "2500.00", "2800.00", "2400.00")];
   const r = refreshLines([m("A", 1)], existing, prices({ A: [30000, 20000, true] }), true);

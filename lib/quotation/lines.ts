@@ -124,10 +124,16 @@ export function refreshLines(
           // Typed price but no stored range: take the new range from Inventory
           return withPrice(l, p.price, p.minPrice, p.allowAbove, lineCents(k.unitPrice));
         }
+        // Typed price, no stored range, item still has no Inventory price: preserve null range with updated quantity.
+        // withPrice(0,0,false) would write a fake 0.00 range, corrupting isLineEdited and the popover range check.
+        if (k.defaultPrice === null) {
+          const updatedAmount = centsToFixed(amountCents(l.quantity, lineCents(k.unitPrice)));
+          return { ...withNullPrice(l), unitPrice: k.unitPrice, amount: updatedAmount };
+        }
         // Fully normal kept line: keep price and range (the amount uses the new quantity from list)
         return withPrice(
           l,
-          k.defaultPrice !== null ? lineCents(k.defaultPrice) : 0,
+          lineCents(k.defaultPrice),
           k.minPrice !== null ? lineCents(k.minPrice) : 0,
           k.allowAbove ?? false,
           lineCents(k.unitPrice),

@@ -178,8 +178,11 @@ export function discountCapExceeded(linesTotalCents: number, form: ChargesForm, 
 
 /** Whether every typed field parses (money to 2 dp; discount and tax percents 0 to 100). Save is disabled otherwise. */
 export function chargesFormValid(form: ChargesForm): boolean {
-  for (const row of form.extraCharges) {
+  for (let i = 0; i < form.extraCharges.length; i++) {
+    const row = form.extraCharges[i];
     if (pm(row.amount) === null) return false;
+    // User rows (index >= 2) must have a non-blank label (server enforces 1-60 chars)
+    if (i >= 2 && row.label.trim().length < 1) return false;
   }
   const discount = pm(form.discount);
   const tax = pm(form.taxPercent);

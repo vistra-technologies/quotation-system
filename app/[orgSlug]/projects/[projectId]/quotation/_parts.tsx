@@ -476,6 +476,9 @@ function UnitPriceCell({ line, currency, edit }: { line: QuotationDto["lines"][n
   if (!edit || !isEditableLine(line)) return <div className="text-right">{amount}</div>;
 
   const edited = isEditedLine(line);
+  // Q-D54: a no-default priced line (defaultPrice null, unitPrice set) shows Reset but NOT the Edited tag
+  const isNoPriceTyped = isEditableLine(line) && line.defaultPrice === null && line.unitPrice !== null;
+  const showReset = edited || isNoPriceTyped;
   const open = edit.code === line.code;
   const def = formatMoney(line.defaultPrice);
   return (
@@ -493,13 +496,13 @@ function UnitPriceCell({ line, currency, edit }: { line: QuotationDto["lines"][n
         {amount}
       </div>
       <div className="flex w-[52px] justify-end gap-0.5">
-        {edited ? (
+        {showReset ? (
           <button
             type="button"
             data-testid="quotation-line-reset"
             disabled={edit.busy}
-            aria-label={t("resetLineLabel", { code: line.code, price: def, currency })}
-            title={t("resetLineTitle", { price: def })}
+            aria-label={isNoPriceTyped ? t("resetToNoPriceLabel", { code: line.code }) : t("resetLineLabel", { code: line.code, price: def, currency })}
+            title={isNoPriceTyped ? t("resetToNoPriceTitle") : t("resetLineTitle", { price: def })}
             onClick={() => edit.onReset(line.code)}
             className={ICON_BTN}
           >
@@ -669,7 +672,7 @@ export function QuotationTotals({ q, canEdit, edit, onEdit }: { q: QuotationDto;
                     ) : (
                       <input
                         value={ec.label}
-                        aria-label={t("removeExtraCharge")}
+                        aria-label={t("extraChargeRowLabel", { n: idx - 1 })}
                         disabled={edit.saving}
                         maxLength={60}
                         placeholder="Label"
