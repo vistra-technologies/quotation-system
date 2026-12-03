@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import formulaSetV1Doc from "../../prisma/formula-sets/glass-partition-standard-v1.json";
 import { validateFormulaSetBody } from "../../lib/formula-set/validate";
 import cloisonsV5 from "./fixtures/cloisons_formula_set.v5.json";
-import cloisonsV7 from "./fixtures/cloisons_formula_set.v7.json";
+import cloisonsV6 from "./fixtures/cloisons_formula_set.v6.json";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -479,8 +479,8 @@ describe("Stage 39 aggregation (Unit AC2)", () => {
     assert.equal(r.ok, true, errs(r).join("; "));
   });
 
-  test("the v7 Cloisons fixture validates (hotfix: bottom pool plus perRun corner edges)", () => {
-    const r = validateFormulaSetBody(cloisonsV7);
+  test("the v6 Cloisons fixture validates (hotfix: bottom pool plus perRun corner edges)", () => {
+    const r = validateFormulaSetBody(cloisonsV6);
     assert.equal(r.ok, true, errs(r).join("; "));
   });
 });

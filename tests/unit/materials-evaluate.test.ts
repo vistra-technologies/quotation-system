@@ -1167,12 +1167,12 @@ describe("v5 fixture worked example (perRun L and I)", () => {
   });
 });
 
-// ─── Hotfix: v7 fixture (bottom pool + perRun corner edges) ──────────────────
+// ─── Hotfix: v6 fixture (bottom pool + perRun corner edges) ──────────────────
 
-import cloisonsV7 from "./fixtures/cloisons_formula_set.v7.json";
+import cloisonsV6 from "./fixtures/cloisons_formula_set.v6.json";
 
-describe("v7 fixture: vertical only L and I per corner edge (hotfix-2026-12-03)", () => {
-  const body = cloisonsV7 as unknown as FormulaSetBody;
+describe("v6 fixture: vertical only L and I per corner edge (hotfix-2026-12-03)", () => {
+  const body = cloisonsV6 as unknown as FormulaSetBody;
   const snapBoth = makeSnapshot([{ id: "ct-glass", code: "GLASS" }, { id: "ct-door", code: "DOOR" }]);
 
   /** All-glass partition design with a single section of the full wall width. */
@@ -1189,7 +1189,7 @@ describe("v7 fixture: vertical only L and I per corner edge (hotfix-2026-12-03)"
     ["AGASK-001", inv(1)], ["WSEAL-001", inv(1)],
   ]);
   const cfg = glassConfig({ woodWedgeCode: "", lConnectorCode: "", degreeConnectorCode: "", doorConnectorCode: "", straightConnectorCode: "" });
-  // Minimal door config: only params the v7 GLASS formulas read; DOOR formulas run but their codes are blank.
+  // Minimal door config: only params the v6 GLASS formulas read; DOOR formulas run but their codes are blank.
   const dCfg = doorConfig({ isDoubleLeaf: "No", handleCode: "", floorMachineCode: "", patchFittingCode: "", dropSealCode: "", cornerConnBigLeafCode: "", cornerConnSmallLeafCode: "" });
   const selGlass = { id: "sel-glass", componentTypeId: "ct-glass", config: cfg };
   const selDoor = { id: "sel-door", componentTypeId: "ct-door", config: dCfg };
@@ -1203,20 +1203,20 @@ describe("v7 fixture: vertical only L and I per corner edge (hotfix-2026-12-03)"
     });
   }
 
-  // AC1: v7 has 32 formulas; profileL/I absent; 8 replacement ids present; pooling flags correct.
-  test("AC1: v7 has 32 formulas; profileL and profileI are absent; the 8 replacement ids are present", () => {
-    const ids = (cloisonsV7 as { formulas: Array<{ id: string }> }).formulas.map((f) => f.id);
+  // AC1: v6 has 32 formulas; profileL/I absent; 8 replacement ids present; pooling flags correct.
+  test("AC1: v6 has 32 formulas; profileL and profileI are absent; the 8 replacement ids are present", () => {
+    const ids = (cloisonsV6 as { formulas: Array<{ id: string }> }).formulas.map((f) => f.id);
     assert.equal(ids.length, 32, `expected 32, got ${ids.length}`);
-    assert.ok(!ids.includes("profileL"), "profileL must be removed in v7");
-    assert.ok(!ids.includes("profileI"), "profileI must be removed in v7");
+    assert.ok(!ids.includes("profileL"), "profileL must be removed in v6");
+    assert.ok(!ids.includes("profileI"), "profileI must be removed in v6");
     for (const id of ["profileLBottom", "profileLLeftWallEdge", "profileLRightWallEdge", "profileLRightGlassCorner",
       "profileIBottom", "profileILeftWallEdge", "profileIRightWallEdge", "profileIRightGlassCorner"]) {
-      assert.ok(ids.includes(id), `${id} must be present in v7`);
+      assert.ok(ids.includes(id), `${id} must be present in v6`);
     }
   });
 
   test("AC1: profileLBottom and profileIBottom carry no aggregation key (absent means pool)", () => {
-    const fById = (id: string) => (cloisonsV7 as { formulas: Array<Record<string, unknown>> }).formulas.find((f) => f["id"] === id);
+    const fById = (id: string) => (cloisonsV6 as { formulas: Array<Record<string, unknown>> }).formulas.find((f) => f["id"] === id);
     assert.ok(!("aggregation" in (fById("profileLBottom") ?? {})), "profileLBottom must not have aggregation key");
     assert.ok(!("aggregation" in (fById("profileIBottom") ?? {})), "profileIBottom must not have aggregation key");
   });
