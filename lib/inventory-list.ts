@@ -132,6 +132,17 @@ export function tabPricedCounts(items: ListItem[], types: ListType[], currency: 
   return out;
 }
 
+/**
+ * Count of items in `tab` with no price in `currency`. Ignores search, Active/Inactive and Priced/Unpriced chips
+ * (counts the full tab slice). Inactive items are included. Used by the Unpriced chip count pill (Q-D58, M7 opt A).
+ */
+export function tabUnpricedCount(items: ListItem[], tab: TabId, currency: string): number {
+  let rows = items;
+  if (tab === "none") rows = rows.filter((i) => !i.componentTypeId);
+  else if (tab !== "all") rows = rows.filter((i) => i.componentTypeId === tab);
+  return rows.filter((i) => !isPricedIn(i.prices, currency)).length;
+}
+
 export function tabCounts(items: ListItem[], types: ListType[]): Record<string, number> {
   const counts: Record<string, number> = { all: items.length, none: 0 };
   for (const t of types) counts[t.id] = 0;

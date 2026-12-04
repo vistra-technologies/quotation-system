@@ -15,6 +15,7 @@ import {
   partLabelOf,
   sortItems,
   tabPricedCounts,
+  tabUnpricedCount,
 } from "@/lib/inventory-list";
 import type { ListItem, ListType, SortKey, SortState } from "@/lib/inventory-list";
 import { readMatchRows } from "@/lib/inventory-matches";
@@ -33,6 +34,8 @@ interface InventoryListProps {
   orgSlug: string;
   /** Tab selected on first render ("all", "none" or a type id). */
   initialTab?: string;
+  /** When true the Unpriced chip is pressed on first render (`?price=unpriced` deep link, Q-D58). */
+  initialUnpriced?: boolean;
   /** Organization.defaultCurrency: the one currency the list shows (Q-D24, Q-D30). */
   defaultCurrency: string;
 }
@@ -85,11 +88,11 @@ const SORT_NONE = (
  * counts, search plus Active/Inactive chips, a sortable table (Part groups inside a type tab) and the modal
  * item drawer. Filtering, grouping and sorting are the pure functions of `lib/inventory-list`.
  */
-export function InventoryList({ items, types, orgSlug, initialTab = "all", defaultCurrency }: InventoryListProps) {
+export function InventoryList({ items, types, orgSlug, initialTab = "all", initialUnpriced = false, defaultCurrency }: InventoryListProps) {
   const t = useTranslations("inventory");
   const [tab, setTab] = useState<string>(initialTab);
   const [q, setQ] = useState("");
-  const [chips, setChips] = useState({ active: false, inactive: false, priced: false, unpriced: false });
+  const [chips, setChips] = useState({ active: false, inactive: false, priced: false, unpriced: initialUnpriced });
   const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
   const [closedGroups, setClosedGroups] = useState<Record<string, boolean>>({});
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null);
@@ -103,6 +106,8 @@ export function InventoryList({ items, types, orgSlug, initialTab = "all", defau
   const openerIdRef = useRef<string | null>(null);
 
   const counts = useMemo(() => tabPricedCounts(items, types, defaultCurrency), [items, types, defaultCurrency]);
+  /** Count of items in the current tab with no price in the org default currency (Q-D58). Ignores search and chips. */
+  const unpricedCount = useMemo(() => tabUnpricedCount(items, tab, defaultCurrency), [items, tab, defaultCurrency]);
   const typeById = useMemo(() => new Map(types.map((x) => [x.id, x] as const)), [types]);
   const rows = useMemo(
     () => sortItems(filterItems(items, { tab, q, ...chips, currency: defaultCurrency }), sort, types, defaultCurrency),
@@ -353,6 +358,11 @@ export function InventoryList({ items, types, orgSlug, initialTab = "all", defau
             className={`${C.chip} ${chips[k] ? C.chipOn : C.chipOff}`}
           >
             {k === "priced" ? t("chipPriced") : t("chipUnpriced")}
+            {k === "unpriced" && unpricedCount > 0 ? (
+              <span className={C.count} aria-label={t("chipUnpricedCountAria", { count: unpricedCount })}>
+                {unpricedCount}
+              </span>
+            ) : null}
           </button>
         ))}
         <span className="ml-auto whitespace-nowrap text-xs text-text-muted">{t("itemCount", { count: rows.length })}</span>

@@ -12,6 +12,7 @@ import {
   partLabelOf,
   sortItems,
   tabCounts,
+  tabUnpricedCount,
   type ListItem,
   type ListType,
 } from "../../lib/inventory-list";
@@ -137,4 +138,39 @@ test("alsoMatchedBy: active, same type, identical non-empty rows only", () => {
   assert.deepEqual(alsoMatchedBy({ ...me, componentTypeId: null }, rows, all), [], "untyped shows nothing");
   assert.deepEqual(alsoMatchedBy(me, {}, [item({ componentTypeId: GLASS.id, attributes: {} }), me]), [], "no rows, no match");
   assert.deepEqual(alsoMatchedBy(me, { glassType: "NT2" }, all), [subset], "computed against the given (draft) rows");
+});
+
+// Stage 40 Batch 3b (Q-D58): tabUnpricedCount counts items in the tab with no price in the given currency,
+// ignoring search, Active/Inactive and Priced/Unpriced chips.
+test("tabUnpricedCount: all tab, type tab, none tab, inactive counted, wrong currency reads unpriced", () => {
+  const priceINR = [{ currency: "INR", price: "100.00", minPrice: "80.00", allowAbove: false }];
+  const priceAED = [{ currency: "AED", price: "50.00", minPrice: "40.00", allowAbove: false }];
+
+  const pricedINR = item({ componentTypeId: DOOR.id, prices: priceINR });
+  const pricedAED = item({ componentTypeId: DOOR.id, prices: priceAED }); // unpriced in INR
+  const noPriceDoor = item({ componentTypeId: DOOR.id }); // no prices at all
+  const inactiveDoor = item({ componentTypeId: DOOR.id, active: false }); // inactive, no price — still counted
+  const pricedGlass = item({ componentTypeId: GLASS.id, prices: priceINR });
+  const noPriceGlass = item({ componentTypeId: GLASS.id });
+  const noPriceUntyped = item({}); // no componentTypeId
+
+  const all = [pricedINR, pricedAED, noPriceDoor, inactiveDoor, pricedGlass, noPriceGlass, noPriceUntyped];
+
+  // all tab: counts every item with no price in INR (pricedAED, noPriceDoor, inactiveDoor, noPriceGlass, noPriceUntyped)
+  assert.equal(tabUnpricedCount(all, "all", "INR"), 5);
+
+  // DOOR tab: 3 unpriced in INR (pricedAED, noPriceDoor, inactiveDoor)
+  assert.equal(tabUnpricedCount(all, DOOR.id, "INR"), 3);
+
+  // GLASS tab: 1 unpriced in INR (noPriceGlass)
+  assert.equal(tabUnpricedCount(all, GLASS.id, "INR"), 1);
+
+  // none tab (untyped): 1 unpriced (noPriceUntyped)
+  assert.equal(tabUnpricedCount(all, "none", "INR"), 1);
+
+  // wrong currency: pricedINR has no AED price, so it counts as unpriced for AED (pricedINR, noPriceDoor, inactiveDoor, pricedGlass, noPriceGlass, noPriceUntyped)
+  assert.equal(tabUnpricedCount(all, "all", "AED"), 6);
+
+  // empty list
+  assert.equal(tabUnpricedCount([], "all", "INR"), 0);
 });

@@ -2275,6 +2275,13 @@ test.describe("Stage 37 B3: Inventory list and drawer, throwaway org B", () => {
         // Priced / Unpriced chips
         const priced = page.getByRole("button", { name: "Priced", exact: true });
         const unpriced = page.getByRole("button", { name: "Unpriced", exact: true });
+
+        // Stage 40 B3b (Q-D58): amber count pill inside the Unpriced chip; count = unpriced items in this tab
+        // (i2 and i3 are unpriced in `cur` in this type tab). Hidden at 0 but always present for the chip.
+        const unpricedPill = unpriced.locator("span[aria-label]");
+        await expect(unpricedPill).toHaveAttribute("aria-label", "2 items");
+        await expect(unpricedPill).toHaveText("2");
+
         await priced.click();
         await expect(rowId(i1)).toHaveCount(1);
         await expect(rowId(i2)).toHaveCount(0);
@@ -2359,10 +2366,70 @@ test.describe("Stage 37 B3: Inventory list and drawer, throwaway org B", () => {
         // no dash in the visible text of the Prices UI (Q-D25)
         await rowId(i1).click();
         expect(((await drawer.getByTestId("prices-section").textContent()) ?? "").match(/[–—]/)).toBeNull();
+        await page.keyboard.press("Escape");
+        await expect(drawer).toHaveCount(0);
+
+        // Stage 40 B3b (Q-D58): ?price=unpriced deep link preselects the Unpriced chip; combinable with ?type=.
+        await page.goto(orgUrl(run.orgB.slug, `/admin/inventory?price=unpriced&type=${type.code}`));
+        await expect(page.getByRole("button", { name: "Unpriced", exact: true })).toHaveAttribute("aria-pressed", "true");
+        await expect(page.getByRole("tab", { name: new RegExp(`^${type.name}`) })).toHaveAttribute("aria-selected", "true");
+        await expect(rowId(i1)).toHaveCount(0); // priced in cur
+        await expect(rowId(i2)).toHaveCount(1);
+        await expect(rowId(i3)).toHaveCount(1);
+
+        // ?price=something (unknown value) is ignored: chip stays off
+        await page.goto(orgUrl(run.orgB.slug, "/admin/inventory?price=something"));
+        await expect(page.getByRole("button", { name: "Unpriced", exact: true })).toHaveAttribute("aria-pressed", "false");
+
         expect(await settledProblems(o)).toEqual([]);
       });
     } finally {
       for (const id of created) await orgB.delete(B(`/inventory/${id}`)).catch(() => undefined);
+    }
+  });
+
+  // Stage 40 Batch 3b (Q-D59): Inventory sidebar link gated by canManagePricing only. A user with MANAGE_USERS
+  // but no MANAGE_PRICING sees the Admin flyout (showAdmin = true) but NOT the Inventory link. Rule 10 compliant:
+  // the throwaway role and user live in org B (a throwaway org); the Test Org is not touched.
+  test("Stage 40 B3b: flyout negative — Inventory hidden from MANAGE_USERS-only role (Q-D59)", async ({ browser, run, sa, orgB, ledger, playwright, baseURL }) => {
+    test.setTimeout(150_000);
+    const SAB = "/api/v1/superadmin";
+    const B = (p: string) => orgApi(run.orgB.slug, p);
+    const perms = (await ok<{ permissions: { id: string; code: string }[] }>(await sa.get(`${SAB}/permissions`))).permissions;
+    const role = (await ok<{ role: { id: string } }>(await sa.post(`${SAB}/roles`, { data: { orgId: run.orgB.id, name: `${run.prefix}noinv-${tag()}` } }), 201)).role;
+    // assign MANAGE_USERS only — no MANAGE_PRICING, so the user sees the Admin flyout but not Inventory
+    await ok(await sa.post(`${SAB}/roles/${role.id}/permissions`, { data: { orgId: run.orgB.id, permissionId: perms.find((p) => p.code === "MANAGE_USERS")!.id } }), 201);
+    // custom roles are external: the user needs an org-B external company
+    const coName = `${run.prefix}noinv-co-${tag()}`;
+    await ok(await orgB.post(B("/external-companies"), { data: { name: coName, type: "DISTRIBUTOR", country: "UAE", defaultCurrency: "AED" } }), 201);
+    const co = (await ok<{ companies: { id: string; name: string }[] }>(await orgB.get(B("/external-companies")))).companies.find((c) => c.name === coName)!;
+    const username = `${run.prefix}noinv-${tag()}`;
+    const u = await sa.post(`${SAB}/orgs/${run.orgB.id}/users`, { data: { firstName: "Rgr", lastName: "NoInv", username, roleId: role.id, externalCompanyId: co.id, password: runPassword() } });
+    const text = await u.text();
+    if (u.status() === 201) ledger.add({ kind: "user", id: (JSON.parse(text) as { user: { id: string } }).user.id, orgSlug: run.orgB.slug, label: username });
+    expect(u.status(), text).toBe(201);
+
+    const api = await rawContext(playwright, baseURL);
+    let ctx: import("@playwright/test").BrowserContext | undefined;
+    const bypass = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+    try {
+      expect((await signIn(api, run.orgB.slug, username, runPassword())).status()).toBe(200);
+      ctx = await browser.newContext({
+        baseURL: process.env.PLAYWRIGHT_BASE_URL,
+        extraHTTPHeaders: bypass ? { "x-vercel-protection-bypass": bypass } : {},
+        storageState: await api.storageState(),
+      });
+      const page = await ctx.newPage();
+      await page.goto(orgUrl(run.orgB.slug, "/dashboard"));
+      // showAdmin = true (MANAGE_USERS) so the Admin button is present
+      await page.getByRole("button", { name: /Admin/ }).first().click();
+      // Inventory is MANAGE_PRICING-gated (Q-D59): must not appear for this role
+      await expect(page.getByRole("link", { name: "Inventory" })).toHaveCount(0);
+      // Users link is visible because MANAGE_USERS is granted
+      await expect(page.getByRole("link", { name: "Users" })).toBeVisible();
+    } finally {
+      await ctx?.close();
+      await api.dispose();
     }
   });
 });

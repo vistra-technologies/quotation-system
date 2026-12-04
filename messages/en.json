@@ -751,6 +751,7 @@
     "noUpperLimit": "No upper limit",
     "chipPriced": "Priced",
     "chipUnpriced": "Unpriced",
+    "chipUnpricedCountAria": "{count, plural, one {# item} other {# items}}",
     "tabPriced": "{priced} / {total} priced",
     "pricesHeading": "Prices",
     "pricesPerUnit": "per {unit}",

@@ -11,6 +11,8 @@ export const C = {
   chip: "flex h-[30px] items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-bold hover:border-border-strong hover:bg-bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
   chipOn: "border-primary-soft bg-primary-softer text-primary-dark",
   chipOff: "border-border bg-bg-white text-text-muted",
+  /** Amber count pill inside the Unpriced chip (Q-D58, M7 opt A). Same colours as the Unassigned badge. */
+  count: "inline-flex min-w-[20px] items-center justify-center rounded-full border border-status-pending-border bg-status-pending-bg px-1.5 text-[11px] font-extrabold leading-[16px] tabular-nums text-status-pending-text",
   label: "text-xs font-extrabold text-text-heading",
   sectionH: "text-[11px] font-extrabold uppercase tracking-[.06em] text-text-muted",
   input:

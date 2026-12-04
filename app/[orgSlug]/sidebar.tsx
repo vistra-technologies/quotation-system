@@ -327,11 +327,8 @@ export function Sidebar({
                 </>
               )}
 
-              {/* Bugfix 2026-09-28: Inventory is MANAGE_PRICING-gated (see
-               * app/[orgSlug]/admin/inventory/page.tsx), independent of MANAGE_USERS — was
-               * incorrectly nested under the canManageUsers block above, hiding it from
-               * MANAGE_PRICING-only roles (Company Member) entirely. */}
-              {(canManageUsers || canManagePricing) && (
+              {/* Q-D59 (Stage 40 Batch 3b): Inventory is MANAGE_PRICING-gated only. */}
+              {canManagePricing && (
                 <Link
                   href={href("/admin/inventory")}
                   className="block rounded-md px-2.5 py-2.5 text-[13.5px] font-semibold text-text-body hover:bg-primary-softer hover:text-text-heading"

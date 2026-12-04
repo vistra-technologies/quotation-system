@@ -39,10 +39,10 @@ export default async function InventoryPage({
   searchParams,
 }: {
   params: Promise<{ orgSlug: string }>;
-  searchParams: Promise<{ type?: string | string[] }>;
+  searchParams: Promise<{ type?: string | string[]; price?: string | string[] }>;
 }) {
   const { orgSlug } = await params;
-  const { type: typeParam } = await searchParams;
+  const { type: typeParam, price: priceParam } = await searchParams;
 
   const [inventoryRes, componentTypesRes, meRes] = await Promise.all([
     internalFetch(`/api/v1/orgs/${orgSlug}/inventory`),
@@ -91,5 +91,9 @@ export default async function InventoryPage({
   const typeCode = Array.isArray(typeParam) ? typeParam[0] : typeParam;
   const initialTab = types.find((x) => x.code === typeCode)?.id ?? "all";
 
-  return <InventoryList items={items} types={types} orgSlug={orgSlug} initialTab={initialTab} defaultCurrency={defaultCurrency} />;
+  // ?price=unpriced preselects the Unpriced chip (Q-D58); any other value is ignored.
+  const priceValue = Array.isArray(priceParam) ? priceParam[0] : priceParam;
+  const initialUnpriced = priceValue === "unpriced";
+
+  return <InventoryList items={items} types={types} orgSlug={orgSlug} initialTab={initialTab} initialUnpriced={initialUnpriced} defaultCurrency={defaultCurrency} />;
 }
