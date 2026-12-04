@@ -331,6 +331,8 @@ export interface ProjectCalculationForRead {
   formulaSet: { name: string; version: number };
   /** Project.currency, so the calculation route can compute `missingPrices` without a second project read. */
   projectCurrency: string;
+  /** Project.extraItems JSONB, for the Other-section INVENTORY codes' missingPrices check (Stage 40 Batch 4). */
+  extraItems: unknown;
 }
 
 /**
@@ -350,7 +352,7 @@ export async function getProjectCalculationForRead(
 ): Promise<ProjectCalculationForRead | { noCalculation: true } | null> {
   const project = await prisma.project.findFirst({
     where: { id: projectId, ...ownedProjectWhere(session) },
-    select: { id: true, currency: true },
+    select: { id: true, currency: true, extraItems: true },
   });
   if (!project) return null;
 
@@ -375,6 +377,7 @@ export async function getProjectCalculationForRead(
     materialList: calc.materialList as unknown as MaterialListLine[],
     formulaSet: calc.formulaSet,
     projectCurrency: project.currency,
+    extraItems: project.extraItems,
   };
 }
 

@@ -12,10 +12,11 @@
  * Price lookups are ONE `ItemPrice` query per action for the org's codes, never per line.
  * Reads never select `materialByRoom` (client-level omit) and there is no list-shaped read of `lines`.
  *
- * Stage 40 (Q-D41, Q-D49, S40-D1 to D3, S40-D11 to D12):
+ * Stage 40 (Q-D41, Q-D49, S40-D1 to D3, S40-D8, S40-D11 to D12):
  * - `extraCharges` replaces `transport`/`otherCharges` in every write path.
  * - Create/Refresh/Reset no longer have a `missingPrices` outcome (Q-D49; unpriced lines allowed).
  * - `subtotal`/`grandTotal` written as null when any line is unpriced (S40-D11).
+ * - Stage 40 Batch 4: Other-section lines appended in create/Refresh; `itemsChanged` flag in the view (S40-D8).
  */
 import type { Prisma } from "@/app/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -31,6 +32,7 @@ import { renewedValidUntil, validityFrom } from "@/lib/quotation/meta";
 import { computeTotals, linesTotalOf } from "@/lib/quotation/totals";
 import type { DiscountType, ExtraChargeRow, MaterialLineInput, PriceInfo, QuotationLine } from "@/lib/quotation/types";
 import { rowLines, serializeQuotation, type QuotationRow, type QuotationView } from "@/lib/quotation/view";
+import { buildOtherLines, parseStoredExtraItems, refreshOtherLines, type ExtraItem, type InventoryItemData } from "@/lib/extra-items";
 
 type Tx = Prisma.TransactionClient;
 
@@ -80,8 +82,33 @@ export type QuotationOutcome =
 async function ownedProject(db: Tx | typeof prisma, session: SessionData, projectId: string) {
   return db.project.findFirst({
     where: { id: projectId, ...ownedProjectWhere(session) },
-    select: { id: true, currency: true, externalCompanyId: true },
+    select: { id: true, currency: true, externalCompanyId: true, extraItems: true, extraItemsUpdatedAt: true },
   });
+}
+
+/** Load InventoryItem data for all INVENTORY-kind extra items (pack data needed for quantity rounding). */
+async function loadInventoryItems(
+  db: Tx | typeof prisma,
+  orgId: string,
+  items: ExtraItem[],
+): Promise<Map<string, InventoryItemData>> {
+  const codes = items.filter((e) => e.kind === "INVENTORY").map((e) => (e as import("@/lib/extra-items").ExtraItemInventory).code);
+  const map = new Map<string, InventoryItemData>();
+  if (codes.length === 0) return map;
+  const unique = [...new Set(codes)];
+  const rows = await db.inventoryItem.findMany({
+    where: { organizationId: orgId, code: { in: unique } },
+    select: { code: true, name: true, measurementUnit: true, perUnitQuantity: true, soldInWholePacks: true },
+  });
+  for (const r of rows) {
+    map.set(r.code, {
+      name: r.name,
+      unit: r.measurementUnit,
+      perUnitQuantity: Number(r.perUnitQuantity),
+      soldInWholePacks: r.soldInWholePacks,
+    });
+  }
+  return map;
 }
 
 /** The project's calculation, or null when it has none or it did not finish OK ("Submit the design first"). */
@@ -151,6 +178,7 @@ async function viewOf(
   row: QuotationRow,
   projectCurrency: string,
   calcComputedAt: Date | null,
+  extraItemsUpdatedAt: Date | null = null,
 ): Promise<QuotationView> {
   // Q-D34: the price range is staff-only; an external user never receives it.
   return serializeQuotation(row, {
@@ -159,6 +187,7 @@ async function viewOf(
     now: new Date(),
     showRange: !session.isExternal,
     createdByName: await creatorName(db, session.organizationId, row.createdByUserId),
+    extraItemsUpdatedAt,
   });
 }
 
@@ -202,7 +231,7 @@ export async function getQuotation(session: SessionData, projectId: string): Pro
     where: { projectId, organizationId: session.organizationId },
     select: { computedAt: true },
   });
-  return { kind: "ok", quotation: await viewOf(prisma, session, row, project.currency, calc?.computedAt ?? null) };
+  return { kind: "ok", quotation: await viewOf(prisma, session, row, project.currency, calc?.computedAt ?? null, project.extraItemsUpdatedAt) };
 }
 
 // ─── create ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -232,8 +261,13 @@ async function createOnce(session: SessionData, projectId: string): Promise<Quot
       if (!calc || calc.status !== "OK") return { kind: "noCalculation" };
 
       const list = toMaterialInputs(calc.materialList);
-      const prices = await loadPrices(tx, orgId, project.currency, list.map((l) => l.code));
+      const extraItems = parseStoredExtraItems(project.extraItems);
+      const allCodes = [...list.map((l) => l.code), ...extraItems.filter((e) => e.kind === "INVENTORY").map((e) => (e as import("@/lib/extra-items").ExtraItemInventory).code)];
+      const prices = await loadPrices(tx, orgId, project.currency, allCodes);
+      const inventoryItemMap = await loadInventoryItems(tx, orgId, extraItems);
       const built = buildLines(list, prices); // always ok: true (Q-D49)
+      const otherLines = buildOtherLines(extraItems, inventoryItemMap, prices);
+      const allLines = [...built.lines, ...otherLines];
 
       const max = await tx.quotation.aggregate({ where: { organizationId: orgId }, _max: { quotationNumber: true } });
       const now = new Date();
@@ -245,9 +279,9 @@ async function createOnce(session: SessionData, projectId: string): Promise<Quot
           projectId,
           quotationNumber: (max._max.quotationNumber ?? 0) + 1,
           currency: project.currency,
-          lines: built.lines as unknown as Prisma.InputJsonValue,
+          lines: allLines as unknown as Prisma.InputJsonValue,
           extraCharges: DEFAULT_EXTRA_CHARGES as unknown as Prisma.InputJsonValue,
-          ...totalsData(built.lines, inputs),
+          ...totalsData(allLines, inputs),
           pricedAt: now,
           quantitiesAt: now,
           validUntil: validityFrom(now),
@@ -255,7 +289,7 @@ async function createOnce(session: SessionData, projectId: string): Promise<Quot
         },
         select: QUOTATION_SELECT,
       });
-      return { kind: "ok", quotation: await viewOf(tx, session, row, project.currency, calc.computedAt) };
+      return { kind: "ok", quotation: await viewOf(tx, session, row, project.currency, calc.computedAt, project.extraItemsUpdatedAt) };
     });
   } catch (err) {
     if (typeof err === "object" && err !== null && "code" in err && (err as { code: string }).code === "P2002") {
@@ -270,7 +304,7 @@ async function createOnce(session: SessionData, projectId: string): Promise<Quot
 interface Locked {
   tx: Tx;
   row: QuotationRow;
-  project: { id: string; currency: string };
+  project: { id: string; currency: string; externalCompanyId: string | null; extraItems: unknown; extraItemsUpdatedAt: Date | null };
 }
 
 /**
@@ -302,36 +336,46 @@ async function withLockedQuotation(
 async function finish(session: SessionData, l: Locked, data: Prisma.QuotationUpdateInput): Promise<QuotationOutcome> {
   const row = await l.tx.quotation.update({ where: { id: l.row.id }, data, select: QUOTATION_SELECT });
   const calc = await l.tx.projectCalculation.findFirst({ where: { projectId: row.projectId }, select: { computedAt: true } });
-  return { kind: "ok", quotation: await viewOf(l.tx, session, row, l.project.currency, calc?.computedAt ?? null) };
+  return { kind: "ok", quotation: await viewOf(l.tx, session, row, l.project.currency, calc?.computedAt ?? null, l.project.extraItemsUpdatedAt) };
 }
 
 /**
- * POST refresh (Q-D10, Q-D15, Q-D35, Q-D49, S40-D7): quantities from the latest calculation; same currency keeps
+ * POST refresh (Q-D10, Q-D15, Q-D35, Q-D49, S40-D7, S40-D8): quantities from the latest calculation; same currency keeps
  * stored prices and ranges (new codes at the current max or null-priced, dropped codes drop); a currency change
  * re-prices every line at the current max (or null-priced), moves `currency` to the project's and zeroes a fixed
- * discount. `pricedAt` and `quantitiesAt` = now, `validUntil` untouched.
+ * discount. `pricedAt` and `quantitiesAt` = now (clears both designChanged and itemsChanged, S40-D8), `validUntil` untouched.
  */
 export function refreshQuotation(session: SessionData, projectId: string): Promise<QuotationOutcome> {
   return withLockedQuotation(session, projectId, async (l) => {
     const calc = await loadCalc(l.tx, session.organizationId, projectId);
     if (!calc || calc.status !== "OK") return { kind: "noCalculation" };
     const list = toMaterialInputs(calc.materialList);
+    const extraItems = parseStoredExtraItems(l.project.extraItems);
     const target = l.project.currency;
     const changed = l.row.currency !== target;
-    const prices = await loadPrices(l.tx, session.organizationId, target, list.map((x) => x.code));
-    const result = refreshLines(list, rowLines(l.row), prices, changed); // always ok: true (Q-D49)
+    const allCodes = [...list.map((x) => x.code), ...extraItems.filter((e) => e.kind === "INVENTORY").map((e) => (e as import("@/lib/extra-items").ExtraItemInventory).code)];
+    const prices = await loadPrices(l.tx, session.organizationId, target, allCodes);
+    const inventoryItemMap = await loadInventoryItems(l.tx, session.organizationId, extraItems);
+
+    const allStoredLines = rowLines(l.row);
+    const materialStoredLines = allStoredLines.filter((ln) => ln.source !== "OTHER");
+    const otherStoredLines = allStoredLines.filter((ln) => ln.source === "OTHER");
+
+    const materialResult = refreshLines(list, materialStoredLines, prices, changed); // always ok: true (Q-D49)
+    const refreshedOtherLines = refreshOtherLines(extraItems, otherStoredLines, inventoryItemMap, prices, changed);
+    const allLines = [...materialResult.lines, ...refreshedOtherLines];
 
     const inputs = currentInputs(l.row);
     const zeroFixed = changed && inputs.discountType === "FIXED";
     if (zeroFixed) inputs.discount = 0;
     const now = new Date();
     return finish(session, l, {
-      lines: result.lines as unknown as Prisma.InputJsonValue,
+      lines: allLines as unknown as Prisma.InputJsonValue,
       currency: target,
       pricedAt: now,
       quantitiesAt: now,
       ...(zeroFixed ? { discount: 0 } : {}),
-      ...totalsData(result.lines, inputs),
+      ...totalsData(allLines, inputs),
     });
   });
 }

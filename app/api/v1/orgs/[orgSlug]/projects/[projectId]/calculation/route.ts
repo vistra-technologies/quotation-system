@@ -5,6 +5,7 @@ import {
   apiServerError,
 } from "@/lib/api-error";
 import { getProjectCalculationForRead, getMissingPrices } from "@/lib/data/calculations";
+import { extractInventoryOtherCodes } from "@/lib/extra-items";
 import { log } from "@/lib/logger";
 import { withRoute } from "@/lib/with-route";
 
@@ -61,8 +62,10 @@ export const GET = withRoute(
       return apiNotFound("No calculation found for this project");
     }
 
-    // Stage 38: material-list items with no price in the project currency (one query for the whole list).
-    const missing = await getMissingPrices(session, result.projectCurrency, result.materialList);
+    // Stage 38 + Batch 4: material-list items AND Other-section INVENTORY codes with no price (one query).
+    const extraInventory = extractInventoryOtherCodes(result.extraItems as unknown[]);
+    const allForMissing = [...result.materialList, ...extraInventory];
+    const missing = await getMissingPrices(session, result.projectCurrency, allForMissing);
 
     return NextResponse.json({
       computedAt: result.computedAt,
