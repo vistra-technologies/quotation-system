@@ -2745,7 +2745,7 @@ test.describe("Stage 40 B5: Summary items-changed notice", () => {
       const notice = o.page.getByTestId("items-changed-notice").filter({ visible: true });
       await expect(notice).toContainText(`Other items changed after quotation ${number} was priced.`);
       await expect(notice.getByRole("link", { name: "Open Quotation" })).toHaveAttribute("href", /\/projects\/[^/]+\/quotation$/);
-      expect((await notice.textContent()) ?? "").not.toMatch(/[20132014]/);
+      expect((await notice.textContent()) ?? "").not.toMatch(/[–—]/);
     });
     await withPage({ browser, run }, "architect", undefined, async (o) => {
       await o.page.goto(orgTarget(run, `/projects/${projectId}/summary`));
