@@ -27,6 +27,8 @@ export default function ProjectsLayout({ children }: { children: React.ReactNode
     toast: allMessages.toast,
     // Stage 38 Batch 4: the Quotation page client components (quotation-page.tsx, _parts.tsx).
     quotation: allMessages.quotation,
+    // Stage 40 Batch 5: the Summary Other section (other-section.tsx).
+    otherItems: allMessages.otherItems,
   };
 
   // S21 padding fix (round 3): this wrapper used to carry the shared

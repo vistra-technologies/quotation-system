@@ -74,20 +74,29 @@ export async function setExtraItems(
   // Ownership + status check
   const project = await prisma.project.findFirst({
     where: { id: projectId, ...ownedProjectWhere(session) },
-    select: { id: true, status: true },
+    select: { id: true, status: true, extraItems: true },
   });
   if (!project) return { notFound: true };
   if (project.status !== "DRAFT") return { notDraft: true };
 
-  // Validate INVENTORY codes are active org items
-  const inventoryCodes = rows.filter((r): r is import("@/lib/extra-items").ExtraItemInventory => r.kind === "INVENTORY").map((r) => r.code);
-  if (inventoryCodes.length > 0) {
+  // Q-D67: "active" is required only for codes not already stored; a stored row whose item was deactivated
+  // later must not block saving other changes.
+  const storedCodes = new Set(
+    parseStoredExtraItems(project.extraItems)
+      .filter((e): e is import("@/lib/extra-items").ExtraItemInventory => e.kind === "INVENTORY")
+      .map((e) => e.code),
+  );
+  const newCodes = rows
+    .filter((r): r is import("@/lib/extra-items").ExtraItemInventory => r.kind === "INVENTORY")
+    .map((r) => r.code)
+    .filter((c) => !storedCodes.has(c));
+  if (newCodes.length > 0) {
     const found = await prisma.inventoryItem.findMany({
-      where: { organizationId: orgId, code: { in: inventoryCodes }, active: true },
+      where: { organizationId: orgId, code: { in: newCodes }, active: true },
       select: { code: true },
     });
     const foundCodes = new Set(found.map((r) => r.code));
-    for (const code of inventoryCodes) {
+    for (const code of newCodes) {
       if (!foundCodes.has(code)) return { invalidCode: code };
     }
   }
@@ -100,4 +109,36 @@ export async function setExtraItems(
 
   const enriched = await enrichItems(prisma, orgId, rows);
   return { ok: true, enriched, updatedAt: now };
+}
+
+/** One row of the picker list (Q-D65): no price, no pack or Matches data. */
+export interface PickerItem {
+  code: string;
+  name: string;
+  unit: string;
+  componentTypeId: string | null;
+}
+
+export type PickerItemsResult = { ok: true; items: PickerItem[] } | { notFound: true } | { notDraft: true };
+
+/**
+ * GET .../extra-items/options (Q-D65): the org's ACTIVE Inventory items for the Summary Other picker. Same ownership
+ * filter as the PUT and DRAFT only. Explicit select with no price relation, so no price-derived field can leak.
+ */
+export async function listPickerItems(session: SessionData, projectId: string): Promise<PickerItemsResult> {
+  const project = await prisma.project.findFirst({
+    where: { id: projectId, ...ownedProjectWhere(session) },
+    select: { id: true, status: true },
+  });
+  if (!project) return { notFound: true };
+  if (project.status !== "DRAFT") return { notDraft: true };
+  const rows = await prisma.inventoryItem.findMany({
+    where: { organizationId: session.organizationId, active: true },
+    orderBy: { code: "asc" },
+    select: { code: true, name: true, measurementUnit: true, componentTypeId: true },
+  });
+  return {
+    ok: true,
+    items: rows.map((r) => ({ code: r.code, name: r.name, unit: r.measurementUnit, componentTypeId: r.componentTypeId })),
+  };
 }

@@ -17,6 +17,8 @@ interface SummaryTablesProps {
   summary: Summary;
   materialList: MaterialListLine[];
   configSnapshot: ConfigSnapshot | null;
+  /** The Other section tbody (Stage 40 Batch 5), rendered last in the Material List table; null renders nothing. */
+  otherSlot?: React.ReactNode;
 }
 
 // ─── Generic sortable "ledger" section ─────────────────────────────────────────
@@ -176,7 +178,7 @@ function withUnit(value: number, unit: string): string {
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
-export function SummaryTables({ summary, materialList, configSnapshot }: SummaryTablesProps) {
+export function SummaryTables({ summary, materialList, configSnapshot, otherSlot }: SummaryTablesProps) {
   const glassRows = summary.kpis.sqmByGlassType;
   const doorRows = rebuildDoorKpis(summary);
   const materialSections = buildMaterialSections(
@@ -330,6 +332,7 @@ export function SummaryTables({ summary, materialList, configSnapshot }: Summary
                 rowKey={(r, i) => `${r.code}-${i}`}
               />
             ))}
+            {otherSlot}
           </table>
         </div>
       </div>

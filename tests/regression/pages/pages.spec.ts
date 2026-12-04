@@ -31,7 +31,7 @@ import { distributorCompanyId, glassConfig, orgApi, tag } from "../api/project-h
 import { ok } from "../api/design-helpers";
 import { addSelection, sharedItems } from "../journeys/journey-helpers";
 import { doorCfg } from "../engine/materials";
-import { rgrSetSelectionConfig } from "../../e2e/db-helpers";
+import { rgrSetSelectionConfig, rgrSetProjectStatus } from "../../e2e/db-helpers";
 import { isSubdomain, orgUrl } from "../../e2e/helpers";
 import {
   PAGES, CROSS_ORG_TEXT, DASHBOARD_TEXT, ORG_LOGIN_TEXT, SA_LOGIN_TEXT,
@@ -2619,5 +2619,100 @@ test.describe("Stage 38 B2: Summary missing-price notice", () => {
         expect((await notice.textContent()) ?? "").not.toMatch(/[–—]/);
       }
     });
+  });
+});
+
+// Stage 40 Batch 5 (M5): the Summary "Other" section. Test Org project with a submitted design; the rows written here are
+// this project's own (an rgr- project, deleted at teardown). Runs on test.easeetool.com in the test phase.
+test.describe("Stage 40 B5: Summary Other section", () => {
+  test("UI AC1 + AC2 + AC3: hidden until the first item; add a custom item and an Inventory item (side drawer); edit mode edit/delete (confirm); 'No other items' until Done; no price anywhere; read-only viewer sees no entry point", async ({ browser, run, f, as, url }) => {
+    test.setTimeout(240_000);
+    const w = await readyWall(f, as.admin, url);
+    const submit = await as.admin.post(url(`/projects/${w.projectId}/submit-design`));
+    expect(submit.status(), await submit.text()).toBe(200);
+    const item = await f.inventoryItem({ measurementUnit: "pieces" });
+    await withPage({ browser, run }, "admin", undefined, async (o) => {
+      const { page } = o;
+      await page.goto(orgTarget(run, `/projects/${w.projectId}/summary`));
+      // empty: only the foot row's menu button, no Other header
+      const addMenu = page.getByTestId("other-add-menu");
+      await expect(addMenu).toBeVisible();
+      await expect(page.getByTestId("other-section")).toHaveCount(0);
+      await expect.poll(() => isHydrated(addMenu)).toBe(true);
+
+      // Custom item: Add disabled until valid; messages per M5
+      await addMenu.click();
+      await page.getByRole("button", { name: "Custom item", exact: true }).click();
+      const drawer = page.getByRole("dialog", { name: "Add custom item" });
+      await expect(drawer).toBeVisible();
+      const add = drawer.getByTestId("other-item-save");
+      await expect(add).toBeDisabled();
+      await drawer.getByTestId("other-name").fill(`${run.prefix}Sticker`);
+      await drawer.getByTestId("other-qty").fill("0");
+      await expect(drawer.getByText("Enter a quantity above 0.")).toBeVisible();
+      await drawer.getByTestId("other-qty").fill("38.5");
+      await drawer.getByTestId("other-unit").getByRole("combobox").click();
+      await page.getByRole("option", { name: /^m \(Metre\)/ }).click();
+      await expect(add).toBeEnabled();
+      const [put1] = await Promise.all([
+        page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/extra-items")),
+        add.click(),
+      ]);
+      expect(put1.status(), await put1.text()).toBe(200);
+      const section = page.getByTestId("other-section");
+      await expect(section).toBeVisible();
+      await expect(section.getByTestId("other-row")).toHaveCount(1);
+      await expect(section.getByTestId("other-row")).toContainText("Custom");
+      await expect(section.getByTestId("other-row")).toContainText("38.5 m");
+
+      // Inventory item through the picker; the added code reads "In Other" next time
+      await page.getByTestId("other-edit").click();
+      await page.getByTestId("other-add-item").click();
+      await page.getByRole("button", { name: "Inventory item", exact: true }).click();
+      const picker = page.getByRole("dialog", { name: "Add Inventory item" });
+      await picker.getByTestId("other-picker-search").fill(item.code);
+      await picker.locator(`[data-testid="other-picker-option"][data-code="${item.code}"]`).click();
+      await picker.getByTestId("other-picker-qty").fill("4");
+      const [put2] = await Promise.all([
+        page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/extra-items")),
+        picker.getByTestId("other-picker-add").click(),
+      ]);
+      expect(put2.status(), await put2.text()).toBe(200);
+      await expect(section.getByTestId("other-row")).toHaveCount(2);
+      await expect(section.getByTestId("other-row").nth(1)).toContainText(item.code);
+      expect((await section.textContent()) ?? "").not.toMatch(/price|INR|AED|USD/i);
+
+      // delete both rows (confirm each); the empty state shows until Done, then the section hides
+      for (let i = 0; i < 2; i++) {
+        await section.getByTestId("other-row-delete").first().click();
+        const confirm = page.getByRole("dialog", { name: "Delete item?" });
+        await expect(confirm).toBeVisible();
+        const [del] = await Promise.all([
+          page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/extra-items")),
+          confirm.getByRole("button", { name: "Delete", exact: true }).click(),
+        ]);
+        expect(del.status(), await del.text()).toBe(200);
+      }
+      await expect(section.getByText("No other items")).toBeVisible();
+      await page.getByTestId("other-done").click();
+      await expect(page.getByTestId("other-section")).toHaveCount(0);
+      expect(await settledProblems(o)).toEqual([]);
+    });
+
+    // read-only viewer: a project that is not Draft shows no entry point at all (S40-D5)
+    const w2 = await readyWall(f, as.admin, url);
+    expect((await as.admin.post(url(`/projects/${w2.projectId}/submit-design`))).status()).toBe(200);
+    await ok(await as.admin.put(url(`/projects/${w2.projectId}/extra-items`), { data: { extraItems: [{ kind: "FREE", name: `${run.prefix}Held`, quantity: 1, unit: "pieces" }] } }));
+    try {
+      await rgrSetProjectStatus(w2.projectId, "SUBMITTED");
+      await withPage({ browser, run }, "admin", undefined, async (o) => {
+        await o.page.goto(orgTarget(run, `/projects/${w2.projectId}/summary`));
+        await expect(o.page.getByTestId("other-section")).toBeVisible();
+        await expect(o.page.getByTestId("other-edit")).toHaveCount(0);
+        await expect(o.page.getByTestId("other-add-menu")).toHaveCount(0);
+      });
+    } finally {
+      await rgrSetProjectStatus(w2.projectId, "DRAFT");
+    }
   });
 });

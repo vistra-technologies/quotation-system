@@ -147,17 +147,17 @@ test("buildOtherLines: INVENTORY line is priced at Inventory max; key = row.id; 
 
 test("buildOtherLines: INVENTORY line with soldInWholePacks rounds up packs", () => {
   const rowId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
-  // 1 unit needed, pack of 5: should round up to 1 pack (1/5 = 0.2 packs, ceil = 1)
-  const items: ExtraItem[] = [{ id: rowId, kind: "INVENTORY", code: "GL-10", quantity: 1 }];
+  // 7 units needed, pack of 5: rounds up to 2 packs (7/5 = 1.4, ceil = 2); a raw pass-through would give 7
+  const items: ExtraItem[] = [{ id: rowId, kind: "INVENTORY", code: "GL-10", quantity: 7 }];
   const inventory = new Map([["GL-10", makeInventoryData({ perUnitQuantity: 5, soldInWholePacks: true })]]);
   const prices: ReadonlyMap<string, PriceInfo> = new Map([["GL-10", makePrice({ price: 500_00 })]]);
 
   const lines = buildOtherLines(items, inventory, prices);
   const l = lines[0];
-  // quantity in packs: ceil(1/5) = 1 pack
-  assert.equal(l.quantity, 1);
+  // quantity in packs: ceil(7/5) = 2 packs
+  assert.equal(l.quantity, 2);
   assert.equal(l.unitPrice, "500.00");
-  assert.equal(l.amount, "500.00");
+  assert.equal(l.amount, "1000.00");
 });
 
 test("buildOtherLines: FREE line has code empty string; null price and amount; key = row.id; source = OTHER", () => {

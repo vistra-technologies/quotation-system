@@ -28,6 +28,7 @@ import {
   formatDate,
   formatMoney,
   isEditableLine,
+  lineKey,
   percentLabel,
   sectionsOf,
   type ChargesForm,
@@ -289,7 +290,7 @@ export function QuotationPage(props: QuotationPageProps) {
           saving: busy === "line",
           busy: busy !== null,
           onOpen: (code) => {
-            const line = q.lines.find((l) => l.code === code);
+            const line = q.lines.find((l) => lineKey(l) === code);
             if (!line || !isEditableLine(line)) return;
             setLineError(null);
             setLineEdit({ code, draft: formatMoney(line.unitPrice) });
@@ -350,7 +351,7 @@ export function QuotationPage(props: QuotationPageProps) {
           onRenew={() => setDialog("renew")}
           onRefreshCurrency={() => setDialog("currency")}
         />
-        <QuotationKpis q={q} kpis={props.kpis} sectionCount={sectionsOf(q.lines, props.snapshot).length} />
+        <QuotationKpis q={q} kpis={props.kpis} sectionCount={sectionsOf(q.lines, props.snapshot, t("otherSectionTitle")).length} />
         <QuotationLines q={q} snapshot={props.snapshot} edit={lineCtl} />
         <QuotationTotals q={q} canEdit={props.canApplyDiscount} edit={totalsEdit} onEdit={() => { setSaveError(null); setForm(formFrom(q)); }} />
       </>

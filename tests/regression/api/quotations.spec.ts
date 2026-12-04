@@ -696,7 +696,8 @@ test.describe("extra-items to quotation: Other lines in create/refresh/PATCH (AC
       });
       await as.member.post(qUrl2(url, projectId)); // create
       // Edit the INVENTORY Other line by its key to diverge from the default
-      await as.member.patch(qUrl2(url, projectId, "/lines"), { data: { code: invId, unitPrice: "60.00" } });
+      const edit = await as.member.patch(qUrl2(url, projectId, "/lines"), { data: { code: invId, unitPrice: "60.00" } });
+      expect(edit.status(), await edit.text()).toBe(200);
       // Reset all prices
       const r = await body<{ quotation: { lines: Array<{ code: string; key?: string; source?: string; unitPrice: string | null }> } }>(
         await as.member.post(qUrl2(url, projectId, "/reset-prices")), 200,

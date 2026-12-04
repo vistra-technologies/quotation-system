@@ -83,14 +83,20 @@ export interface LineSection<L> {
  * frozen config snapshot; a slot the snapshot lacks is appended in first-seen order titled with its code; lines with
  * several slots go to "Shared materials", last. Same rules as `buildMaterialSections` (lib/summary/view.ts).
  */
-export function sectionsOf<L extends { slot: string | string[] }>(lines: ReadonlyArray<L>, snapshot: ConfigSnapshot | null): LineSection<L>[] {
+export function sectionsOf<L extends { slot: string | string[]; source?: string }>(lines: ReadonlyArray<L>, snapshot: ConfigSnapshot | null, otherTitle = "Other"): LineSection<L>[] {
   const types = snapshot?.componentTypes ?? [];
   const order = new Map<string, number>();
   types.forEach((ct, i) => order.set(ct.code, i));
   const bySlot = new Map<string, LineSection<L>>();
   const seen: string[] = [];
   const shared: LineSection<L> = { code: "shared", title: SHARED_MATERIALS_TITLE, lines: [] };
+  // Stage 40 (S40-D6): Other-section lines group by `source`, never by slot, and come last.
+  const other: LineSection<L> = { code: "other", title: otherTitle, lines: [] };
   for (const line of lines) {
+    if (line.source === "OTHER") {
+      other.lines.push(line);
+      continue;
+    }
     if (Array.isArray(line.slot)) {
       shared.lines.push(line);
       continue;
@@ -107,7 +113,13 @@ export function sectionsOf<L extends { slot: string | string[] }>(lines: Readonl
   const unknown = seen.filter((c) => !order.has(c));
   const out = [...known, ...unknown].map((c) => bySlot.get(c)!);
   if (shared.lines.length > 0) out.push(shared);
+  if (other.lines.length > 0) out.push(other);
   return out;
+}
+
+/** The key a line is addressed by in PATCH .../quotation/lines: the Summary row id for Other lines, else the code (S40-D6). */
+export function lineKey(line: Pick<QuotationLineView, "code" | "key">): string {
+  return line.key ?? line.code;
 }
 
 /** The sum of the lines' stored amounts (skipping null-amount lines), in cents. */

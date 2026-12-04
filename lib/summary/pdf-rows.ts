@@ -69,7 +69,7 @@ function fmtQty(value: number, unit: string): string {
 export function buildKpiPdfTables(summary: Summary): { glass: PdfTable; doors: PdfTable } {
   const glassRows = summary.kpis.sqmByGlassType;
   const glass: PdfTable = {
-    title: "Project KPIs — Glass",
+    title: "Project KPIs: Glass",
     head: ["Glass Type", "Thickness", "Area"],
     body: glassRows.map((r) => [
       formatGlassLabel(r.glassType),
@@ -83,13 +83,31 @@ export function buildKpiPdfTables(summary: Summary): { glass: PdfTable; doors: P
   const doorRows = rebuildDoorKpis(summary);
   const doorQtyTotal = doorRows.reduce((sum, r) => sum + r.quantity, 0);
   const doors: PdfTable = {
-    title: "Project KPIs — Doors",
+    title: "Project KPIs: Doors",
     head: ["Door Type", "Category", "Handing", "Qty"],
     body: doorRows.map((r) => [orDash(r.doorType), orDash(r.category), r.handing, `${r.quantity} ${r.quantity === 1 ? "pc" : "pcs"}`]),
     totalRow: ["Total", "", "", `${doorQtyTotal} pcs`],
   };
 
   return { glass, doors };
+}
+
+/** One Other-section row as the PDF needs it (no price, Q-D48): Inventory rows carry their code, custom rows an empty one. */
+export interface OtherPdfRow {
+  code: string;
+  name: string;
+  quantity: number;
+  unit: string;
+}
+
+/** The Other table of the Summary PDF (S40-D13): Code, Name, Qty, in list order; null when there are no rows. */
+export function buildOtherPdfTable(rows: OtherPdfRow[]): PdfTable | null {
+  if (rows.length === 0) return null;
+  return {
+    title: "Other",
+    head: ["Code", "Name", "Qty"],
+    body: rows.map((r) => [r.code, r.name, fmtQty(r.quantity, r.unit)]),
+  };
 }
 
 export function buildMaterialPdfTables(

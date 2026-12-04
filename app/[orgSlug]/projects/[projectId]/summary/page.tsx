@@ -8,6 +8,9 @@ import type { Summary, MaterialListLine } from "@/lib/summary/types";
 import { resolveClientField } from "@/lib/summary/pdf-rows";
 import { ActionRow } from "./action-row";
 import { SummaryTables } from "./summary-tables";
+import { OtherSection } from "./other-section";
+import type { EnrichedExtraItem } from "@/lib/extra-items";
+import { rowName, rowUnit } from "@/lib/extra-items-ui";
 
 // Always render live — reads session cookie and DB.
 export const dynamic = "force-dynamic";
@@ -77,9 +80,17 @@ export default async function SummaryPage({
     redirect(await orgHref(orgSlug, `/projects/${projectId}`));
   }
 
-  const calcRes = await internalFetch(
-    `/api/v1/orgs/${orgSlug}/projects/${projectId}/calculation`,
-  );
+  const me = meRes.ok ? ((await meRes.json()) as { orgName?: string; adminPermissions?: string[]; permissionCodes?: string[] }) : null;
+  const canQuote = me?.permissionCodes?.includes("QUOTE") ?? false;
+  // Stage 40 Batch 5: the Other rows, and the quotation (QUOTE holders only) for the items-changed notice (Q-D63).
+  const [calcRes, extraRes, quotationRes] = await Promise.all([
+    internalFetch(`/api/v1/orgs/${orgSlug}/projects/${projectId}/calculation`),
+    internalFetch(`/api/v1/orgs/${orgSlug}/projects/${projectId}/extra-items`),
+    canQuote ? internalFetch(`/api/v1/orgs/${orgSlug}/projects/${projectId}/quotation`) : Promise.resolve(null),
+  ]);
+  if (!extraRes.ok) throw new Error(`Failed to load the Other items (status ${extraRes.status})`);
+  const extraItems = ((await extraRes.json()) as { extraItems: EnrichedExtraItem[] }).extraItems;
+  const quotation = quotationRes?.ok ? ((await quotationRes.json()) as { quotation: { number: string; itemsChanged: boolean } }).quotation : null;
   // M3 (Stage 26 R2 review): only a real 404 means "no calculation yet" — any other failure (e.g. a 500)
   // is a genuine error and shouldn't tell the user to go back and resubmit the design.
   if (!calcRes.ok && calcRes.status !== 404) {
@@ -94,12 +105,12 @@ export default async function SummaryPage({
   // PDF header fields (Batch 4, S26-9 — no formula set name/version here). Export shouldn't hard-fail the
   // whole page over a cosmetic header field, so /me failures fall back to orgSlug (same fallback me/route.ts
   // itself uses server-side when the org lookup comes back empty).
-  const me = meRes.ok ? ((await meRes.json()) as { orgName?: string; adminPermissions?: string[] }) : null;
   const orgName = me?.orgName ?? orgSlug;
   // Stage 38 (Q-D8): the missing-price notice, with an Inventory link for MANAGE_PRICING holders only.
   const missing = calc?.status === "OK" ? (calc.missingPrices?.items.length ?? 0) : 0;
   const canManagePricing = me?.adminPermissions?.includes("MANAGE_PRICING") ?? false;
   const tn = await getTranslations("summaryNotice");
+  const otherPdfRows = extraItems.map((r) => ({ code: r.kind === "INVENTORY" ? r.code : "", name: rowName(r), quantity: r.quantity, unit: rowUnit(r) }));
   const { label: clientLabel, value: clientValue } = resolveClientField(
     project.externalCompany?.name ?? null,
     project.endClientName,
@@ -194,6 +205,18 @@ export default async function SummaryPage({
                 ) : null}
               </div>
             ) : null}
+            {quotation?.itemsChanged ? (
+              <div
+                role="status"
+                data-testid="items-changed-notice"
+                className="mb-3.5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border border-status-pending-border bg-status-pending-bg px-3.5 py-[11px] text-[13px] leading-[1.45] text-status-pending-text"
+              >
+                <span className="font-bold">{tn("itemsChanged", { number: quotation.number })}</span>
+                <Link href={`${base}/projects/${projectId}/quotation`} className="font-bold underline underline-offset-2">
+                  {tn("openQuotation")}
+                </Link>
+              </div>
+            ) : null}
             <ActionRow
               isDraft={isDraft}
               showExport={true}
@@ -209,11 +232,13 @@ export default async function SummaryPage({
               materialList={calc.materialList}
               configSnapshot={project.configSnapshot}
               filename={filename}
+              otherRows={otherPdfRows}
             />
             <SummaryTables
               summary={calc.summary}
               materialList={calc.materialList}
               configSnapshot={project.configSnapshot}
+              otherSlot={<OtherSection orgSlug={orgSlug} projectId={projectId} rows={extraItems} canEdit={isDraft} />}
             />
             <div className="mt-6 flex flex-wrap items-center gap-5 rounded-md border border-border bg-bg-card px-5 py-3.5">
               <div className="flex flex-col gap-px">

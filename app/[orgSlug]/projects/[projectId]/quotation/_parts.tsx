@@ -15,6 +15,7 @@ import {
   formatMoney,
   isEditableLine,
   isEditedLine,
+  lineKey,
   linePriceProblem,
   priceUnit,
   quantityParts,
@@ -168,7 +169,20 @@ export function QuotationHeader(p: HeaderProps) {
               {t("actionRenew")}
             </button>
           ) : null}
-          <button type="button" disabled={p.exporting || p.pdfDisabled} title={p.pdfDisabled ? p.pdfDisabledTitle : undefined} onClick={p.onExport} className={C.btnP}>
+          {p.pdfDisabled ? (
+            <span
+              tabIndex={0}
+              data-testid="quotation-pdf-info"
+              aria-label={t("pdfInfoLabel")}
+              className="group/i relative inline-flex h-6 w-6 shrink-0 cursor-help items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <span aria-hidden="true" className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-full border-[1.5px] border-text-placeholder text-[10.5px] font-extrabold text-text-placeholder group-hover/i:border-primary group-hover/i:text-primary">i</span>
+              <span role="tooltip" className="invisible absolute right-0 top-[calc(100%+8px)] z-10 w-max max-w-[240px] rounded-[6px] bg-text-heading px-2.5 py-[7px] text-[11.5px] font-semibold leading-snug text-white opacity-0 transition-opacity group-hover/i:visible group-hover/i:opacity-100 group-focus/i:visible group-focus/i:opacity-100">
+                {p.pdfDisabledTitle}
+              </span>
+            </span>
+          ) : null}
+          <button type="button" disabled={p.exporting || p.pdfDisabled} onClick={p.onExport} className={C.btnP}>
             <DownloadIcon />
             {p.exporting ? t("exporting") : t("actionExportPdf")}
           </button>
@@ -221,7 +235,7 @@ export function QuotationBanners(p: BannersProps) {
   const t = useTranslations("quotation");
   const { q } = p;
   const expired = q.status === "EXPIRED";
-  const showAny = q.designChanged || expired || q.currencyDiffers;
+  const showAny = q.designChanged || q.itemsChanged || expired || q.currencyDiffers;
   if (!showAny) return null;
   const expiredActions = (p.canReset || p.canRenew) ? (
     <>
@@ -245,6 +259,15 @@ export function QuotationBanners(p: BannersProps) {
             {t("bannerDesign")}
           </Banner>
         )
+      ) : null}
+      {q.itemsChanged ? (
+        <Banner
+          tone="warn"
+          testId="quotation-banner-items"
+          actions={<button type="button" disabled={p.busy || p.refreshDisabled} title={p.refreshDisabled ? t("submitFirstTitle") : undefined} onClick={p.onRefresh} className={SM_BTN}><RefreshIcon />{t("actionRefresh")}</button>}
+        >
+          {t("bannerItems")}
+        </Banner>
       ) : null}
       {expired ? (
         <Banner tone="bad" testId="quotation-banner-expired" actions={expiredActions}>
@@ -360,6 +383,11 @@ function LinePopover({ line, currency, edit }: { line: EditableLine; currency: s
     return () => document.removeEventListener("mousedown", onDown);
   }, [onCancel]);
 
+  // Q-D49, M6: a line with no stored range (custom, or an Inventory item with no price) takes any price above 0.
+  const noRange = line.minPrice === null;
+  const noPriceTyped = noRange && line.unitPrice !== null;
+  const isCustom = line.code === "";
+  const unpriced = line.unitPrice === null;
   const range = lineRange(line);
   const check = linePriceProblem(line, edit.draft);
   const rangeText = range.max === null ? t("popoverRangeUp", { min: range.min }) : t("popoverRange", { min: range.min, max: range.max });
@@ -371,26 +399,27 @@ function LinePopover({ line, currency, edit }: { line: EditableLine; currency: s
           ? t("popoverRangeErrorUp", { min: range.min })
           : t("popoverRangeError", { min: range.min, max: range.max })
         : null;
-  const shownError = problemText ?? edit.error;
-  const unchanged = check.cents !== null && formatMoney(edit.draft) === formatMoney(line.unitPrice);
+  const anyError = check.problem === "range" && noRange ? t("popoverErrAny") : problemText;
+  const shownError = anyError ?? edit.error;
+  const unchanged = check.cents !== null && line.unitPrice !== null && formatMoney(edit.draft) === formatMoney(line.unitPrice);
   const edited = isEditedLine(line);
 
   return (
     <div
       ref={ref}
       role="dialog"
-      aria-label={t("popoverLabel", { code: line.code })}
+      aria-label={unpriced ? t("popoverAddLabel", { name: isCustom ? line.name : line.code }) : t("popoverLabel", { code: isCustom ? line.name : line.code })}
       data-testid="quotation-line-popover"
       className="absolute right-0 top-full z-20 mt-1.5 w-[320px] rounded-md border border-border bg-bg-white p-4 text-left shadow-[0_8px_24px_-8px_rgba(27,40,30,.18)]"
     >
-      <div className="font-mono text-[11.5px] text-text-muted">{line.code}</div>
+      {isCustom ? <CustomTag /> : <div className="font-mono text-[11.5px] text-text-muted">{line.code}</div>}
       <div className="line-clamp-1 text-[13px] font-extrabold text-text-heading">{line.name}</div>
-      <label className="mb-1.5 mt-3 block text-xs font-extrabold text-text-heading" htmlFor={`line-price-${line.code}`}>
+      <label className="mb-1.5 mt-3 block text-xs font-extrabold text-text-heading" htmlFor={`line-price-${lineKey(line)}`}>
         {t("popoverUnitPrice")}
       </label>
       <div className="flex">
         <input
-          id={`line-price-${line.code}`}
+          id={`line-price-${lineKey(line)}`}
           data-testid="quotation-line-input"
           value={edit.draft}
           inputMode="decimal"
@@ -413,20 +442,20 @@ function LinePopover({ line, currency, edit }: { line: EditableLine; currency: s
         </p>
       ) : (
         <p data-testid="quotation-line-range" className="mt-1 text-[11px] tabular-nums text-text-muted">
-          {rangeText}
+          {noRange ? t("popoverHintAny") : rangeText}
         </p>
       )}
       <div className="mt-3.5 flex items-center gap-2">
-        {edited ? (
+        {edited || noPriceTyped ? (
           <button
             type="button"
             data-testid="quotation-line-popover-reset"
             disabled={edit.busy}
-            onClick={() => edit.onReset(line.code)}
+            onClick={() => edit.onReset(lineKey(line))}
             className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-sm px-2 text-xs font-bold text-primary-dark hover:bg-primary-softer focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
           >
             <UndoIcon />
-            {t("popoverResetTo", { price: formatMoney(line.defaultPrice) })}
+            {noPriceTyped ? t("popoverResetNoPrice") : t("popoverResetTo", { price: formatMoney(line.defaultPrice) })}
           </button>
         ) : null}
         <span className="flex-1" />
@@ -479,7 +508,9 @@ function UnitPriceCell({ line, currency, edit }: { line: QuotationDto["lines"][n
   // Q-D54: a no-default priced line (defaultPrice null, unitPrice set) shows Reset but NOT the Edited tag
   const isNoPriceTyped = isEditableLine(line) && line.defaultPrice === null && line.unitPrice !== null;
   const showReset = edited || isNoPriceTyped;
-  const open = edit.code === line.code;
+  const key = lineKey(line);
+  const open = edit.code === key;
+  const label = line.code === "" ? line.name : line.code;
   const def = formatMoney(line.defaultPrice);
   return (
     <div className="relative flex items-center justify-end gap-1.5">
@@ -501,9 +532,9 @@ function UnitPriceCell({ line, currency, edit }: { line: QuotationDto["lines"][n
             type="button"
             data-testid="quotation-line-reset"
             disabled={edit.busy}
-            aria-label={isNoPriceTyped ? t("resetToNoPriceLabel", { code: line.code }) : t("resetLineLabel", { code: line.code, price: def, currency })}
+            aria-label={isNoPriceTyped ? t("resetToNoPriceLabel", { code: label }) : t("resetLineLabel", { code: label, price: def, currency })}
             title={isNoPriceTyped ? t("resetToNoPriceTitle") : t("resetLineTitle", { price: def })}
-            onClick={() => edit.onReset(line.code)}
+            onClick={() => edit.onReset(key)}
             className={ICON_BTN}
           >
             <UndoIcon />
@@ -513,8 +544,8 @@ function UnitPriceCell({ line, currency, edit }: { line: QuotationDto["lines"][n
           type="button"
           data-testid="quotation-line-edit"
           disabled={edit.busy}
-          aria-label={t("editPriceLabel", { code: line.code })}
-          onClick={() => edit.onOpen(line.code)}
+          aria-label={isUnpriced ? t("addPriceLabel", { name: label }) : t("editPriceLabel", { code: label })}
+          onClick={() => edit.onOpen(key)}
           className={`${ICON_BTN} ${open ? "bg-primary-softer text-primary-dark" : ""}`}
         >
           <PencilIcon />
@@ -525,9 +556,15 @@ function UnitPriceCell({ line, currency, edit }: { line: QuotationDto["lines"][n
   );
 }
 
+const CustomTag = () => (
+  <span data-testid="quotation-line-custom" className="inline-flex h-[18px] items-center rounded-[4px] bg-status-refunded-bg px-1.5 font-sans text-[10.5px] font-extrabold text-status-refunded-text">
+    {useTranslations("quotation")("customTag")}
+  </span>
+);
+
 export function QuotationLines({ q, snapshot, edit = null }: { q: QuotationDto; snapshot: ConfigSnapshot | null; edit?: LineEditCtl | null }) {
   const t = useTranslations("quotation");
-  const sections = sectionsOf(q.lines, snapshot);
+  const sections = sectionsOf(q.lines, snapshot, t("otherSectionTitle"));
   // Numbering runs across sections: each section starts after the lines of the ones before it.
   const starts = sections.map((_, i) => sections.slice(0, i).reduce((sum, sec) => sum + sec.lines.length, 0));
   return (
@@ -552,9 +589,9 @@ export function QuotationLines({ q, snapshot, edit = null }: { q: QuotationDto; 
                 const n = starts[si] + li + 1;
                 const qty = quantityParts(line);
                 return (
-                  <tr key={line.code} data-testid="quotation-line" data-code={line.code} className="hover:[&>td]:bg-bg-page">
+                  <tr key={lineKey(line)} data-testid="quotation-line" data-code={line.code} data-key={lineKey(line)} className="hover:[&>td]:bg-bg-page">
                     <td className={`${C.td} text-center text-text-muted`}>{n}</td>
-                    <td className={`${C.td} whitespace-nowrap font-mono text-xs text-text-heading`}>{line.code}</td>
+                    <td className={`${C.td} whitespace-nowrap font-mono text-xs text-text-heading`}>{line.code === "" ? <CustomTag /> : line.code}</td>
                     <td className={C.td}><div className="line-clamp-2 text-text-heading">{line.name}</div></td>
                     <td className={`${C.td} whitespace-nowrap text-right tabular-nums text-text-heading`}>
                       {qty.main} <span className="text-text-muted">{qty.muted}</span>

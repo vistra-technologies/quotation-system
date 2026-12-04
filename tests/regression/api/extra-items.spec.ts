@@ -14,10 +14,19 @@ import { rgrSetProjectStatus } from "../../e2e/db-helpers";
 
 covers("GET /api/v1/orgs/[orgSlug]/projects/[projectId]/extra-items");
 covers("PUT /api/v1/orgs/[orgSlug]/projects/[projectId]/extra-items");
+covers("GET /api/v1/orgs/[orgSlug]/projects/[projectId]/extra-items/options");
 
 // No RBAC gate on GET or PUT (Q-D46): any org member can read/write.
 // The matrix still tests: 401 anon, 403 cross-tenant, 404 unknown slug, 404/404 unknown/foreign id.
 registerNegatives([
+  {
+    // Stage 40 Batch 5 (Q-D65): the picker list. Same ownership filter as the PUT; no permission gate.
+    key: "GET /api/v1/orgs/[orgSlug]/projects/[projectId]/extra-items/options",
+    method: "GET",
+    path: async (c) => `/projects/${(await c.f.project()).id}/extra-items/options`,
+    unknownId: () => `/projects/${GHOST}/extra-items/options`,
+    foreignId: async (c) => `/projects/${await foreignProjectId(c)}/extra-items/options`,
+  },
   {
     key: "GET /api/v1/orgs/[orgSlug]/projects/[projectId]/extra-items",
     method: "GET",
@@ -143,6 +152,77 @@ test.describe("extra-items: basic GET/PUT (AC2)", () => {
       expect(r.status(), await r.text()).toBe(409);
     } finally {
       await rgrSetProjectStatus(projectId, "DRAFT");
+    }
+  });
+});
+
+test.describe("extra-items options: the Inventory picker list (Q-D65)", () => {
+  type Opt = { code: string; name: string; unit: string; componentTypeId: string | null };
+
+  test("every role that can open the project reads active items as code, name, unit, componentTypeId only (no price); inactive items are absent", async ({ as, f, url }) => {
+    test.setTimeout(120_000);
+    const projectId = (await f.project()).id;
+    const active = await f.inventoryItem({ measurementUnit: "metres" });
+    const inactive = await f.inventoryItem({ measurementUnit: "pieces" });
+    try {
+      const off = await as.admin.patch(url(`/inventory/${inactive.id}`), { data: { active: false } });
+      expect(off.status(), await off.text()).toBe(200);
+      for (const role of ["admin", "member"] as const) {
+        const r = await body<{ items: Opt[] }>(await as[role].get(`${eiUrl(url, projectId)}/options`), 200);
+        const mine = r.items.find((i) => i.code === active.code);
+        expect(mine, `${role}: active item listed`).toBeTruthy();
+        expect(mine!.unit).toBe("metres");
+        expect(r.items.some((i) => i.code === inactive.code), `${role}: inactive item hidden`).toBe(false);
+        // The payload carries exactly these four keys: no price, no pack size, no Matches rows.
+        for (const item of r.items) expect(Object.keys(item).sort()).toEqual(["code", "componentTypeId", "name", "unit"]);
+      }
+    } finally {
+      await as.admin.patch(url(`/inventory/${inactive.id}`), { data: { active: true } });
+    }
+  });
+
+  test("a project that is not Draft returns 409 (same gate as the PUT)", async ({ as, f, url }) => {
+    test.setTimeout(60_000);
+    const projectId = (await f.project()).id;
+    try {
+      await rgrSetProjectStatus(projectId, "SUBMITTED");
+      const r = await as.admin.get(`${eiUrl(url, projectId)}/options`);
+      expect(r.status(), await r.text()).toBe(409);
+    } finally {
+      await rgrSetProjectStatus(projectId, "DRAFT");
+    }
+  });
+});
+
+test.describe("extra-items: a deactivated stored item does not block saves (Q-D67)", () => {
+  test("active is required only for newly added Inventory codes", async ({ as, f, url }) => {
+    test.setTimeout(120_000);
+    const projectId = (await f.project()).id;
+    const item = await f.inventoryItem({ measurementUnit: "pieces" });
+    try {
+      const stored = await body<{ extraItems: EI[] }>(
+        await as.admin.put(eiUrl(url, projectId), { data: { extraItems: [{ kind: "INVENTORY", code: item.code, quantity: 2 }] } }),
+        200,
+      );
+      const row = stored.extraItems[0];
+      const off = await as.admin.patch(url(`/inventory/${item.id}`), { data: { active: false } });
+      expect(off.status(), await off.text()).toBe(200);
+
+      // Another change (a new custom row) with the stored row kept as is: allowed.
+      const keep = { id: row.id, kind: "INVENTORY", code: item.code, quantity: 2 };
+      const ok = await body<{ extraItems: EI[] }>(
+        await as.admin.put(eiUrl(url, projectId), { data: { extraItems: [keep, { kind: "FREE", name: "Handling", quantity: 1, unit: "pieces" }] } }),
+        200,
+      );
+      expect(ok.extraItems).toHaveLength(2);
+
+      // Dropping the stored row and adding the same inactive code again makes it a NEW code: refused.
+      const drop = await as.admin.put(eiUrl(url, projectId), { data: { extraItems: [] } });
+      expect(drop.status(), await drop.text()).toBe(200);
+      const again = await as.admin.put(eiUrl(url, projectId), { data: { extraItems: [{ kind: "INVENTORY", code: item.code, quantity: 1 }] } });
+      expect(again.status(), await again.text()).toBe(400);
+    } finally {
+      await as.admin.patch(url(`/inventory/${item.id}`), { data: { active: true } });
     }
   });
 });

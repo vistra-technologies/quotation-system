@@ -8,6 +8,7 @@ import type { CalculationProblemReport } from "@/lib/materials/problems";
 import type { Summary, MaterialListLine } from "@/lib/summary/types";
 import type { ConfigSnapshot } from "@/lib/config-snapshot";
 import { apiErrorMessage } from "@/lib/api-error-message";
+import type { OtherPdfRow } from "@/lib/summary/pdf-rows";
 
 /**
  * Summary page action row (Stage 26 Batch 2 shape, Batch 3/4 wiring) — Recompute + Export PDF buttons,
@@ -41,6 +42,8 @@ interface ActionRowProps {
   materialList?: MaterialListLine[];
   configSnapshot?: ConfigSnapshot | null;
   filename?: string;
+  /** Other-section rows for the PDF (no prices, S40-D13). */
+  otherRows?: OtherPdfRow[];
 }
 
 export function ActionRow({
@@ -58,6 +61,7 @@ export function ActionRow({
   materialList,
   configSnapshot,
   filename,
+  otherRows,
 }: ActionRowProps) {
   const router = useRouter();
   const [recomputing, setRecomputing] = useState(false);
@@ -112,12 +116,14 @@ export function ActionRow({
     setConflictMessage(null);
     setExporting(true);
     try {
-      const [{ buildKpiPdfTables, buildMaterialPdfTables }, { generateSummaryPdf }] = await Promise.all([
+      const [{ buildKpiPdfTables, buildMaterialPdfTables, buildOtherPdfTable }, { generateSummaryPdf }] = await Promise.all([
         import("@/lib/summary/pdf-rows"),
         import("@/lib/summary/pdf"),
       ]);
       const kpi = buildKpiPdfTables(summary);
       const material = buildMaterialPdfTables(materialList, configSnapshot ?? { takenAt: "", componentTypes: [] });
+      const other = buildOtherPdfTable(otherRows ?? []);
+      if (other) material.push(other);
       await generateSummaryPdf({
         header: { orgName, projectLine, clientLabel, clientValue, computedAtLabel },
         kpi,
