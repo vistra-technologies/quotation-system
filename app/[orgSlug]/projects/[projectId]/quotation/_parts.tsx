@@ -544,7 +544,7 @@ function UnitPriceCell({ line, currency, edit }: { line: QuotationDto["lines"][n
           type="button"
           data-testid="quotation-line-edit"
           disabled={edit.busy}
-          aria-label={isUnpriced ? t("addPriceLabel", { name: label }) : t("editPriceLabel", { code: label })}
+          aria-label={isUnpriced ? t("addPriceLabel", { name: line.name }) : t("editPriceLabel", { code: label })}
           onClick={() => edit.onOpen(key)}
           className={`${ICON_BTN} ${open ? "bg-primary-softer text-primary-dark" : ""}`}
         >

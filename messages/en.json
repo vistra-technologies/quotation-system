@@ -539,7 +539,7 @@
     "pdfInfoLabel": "Why is Export PDF off?",
     "bannerItems": "Other items changed after this quotation was priced.",
     "customTag": "Custom",
-    "addPriceLabel": "Add price {name}",
+    "addPriceLabel": "Add price, {name}",
     "popoverAddLabel": "Add unit price, {name}",
     "popoverHintAny": "Any price above 0",
     "popoverErrAny": "Enter a price above 0.",
@@ -851,7 +851,7 @@
     "saveFailed": "Couldn't save the item. Try again.",
     "deleteFailed": "Couldn't delete the item. Try again.",
     "deleteTitle": "Delete item?",
-    "deleteBody": "{name} is removed from Other.",
+    "deleteBody": "<b>{name}</b> is removed from Other.",
     "delete": "Delete"
   },
   "productPricing": {

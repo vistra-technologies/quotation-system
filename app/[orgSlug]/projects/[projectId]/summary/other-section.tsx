@@ -46,6 +46,9 @@ const Chev = () => (<svg {...svg} className="h-3 w-3"><path d="m6 9 6 6 6-6" /><
 const Pencil = () => (<svg {...svg} className="h-[13px] w-[13px]"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>);
 const Trash = () => (<svg {...svg} className="h-[13px] w-[13px]"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg>);
 const Check = () => (<svg {...svg} className="h-3 w-3"><path d="M20 6 9 17l-5-5" /></svg>);
+const BoxIcon = () => (<svg {...svg} className="h-3.5 w-3.5"><path d="M21 8 12 3 3 8v8l9 5 9-5z" /><path d="m3 8 9 5 9-5M12 13v8" /></svg>);
+const TextIcon = () => (<svg {...svg} className="h-3.5 w-3.5"><path d="M4 7V4h16v3M9 20h6M12 4v16" /></svg>);
+const SearchIcon = () => (<svg {...svg} strokeWidth={1.75} className="absolute left-[9px] top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-placeholder"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" /></svg>);
 const XIcon = () => (<svg {...svg} className="h-3.5 w-3.5"><path d="M18 6 6 18M6 6l12 12" /></svg>);
 
 export interface OtherSectionProps {
@@ -63,19 +66,21 @@ const qtyText = (q: number, unit: string) => `${q.toLocaleString("en-GB", { maxi
 export function OtherSection({ orgSlug, projectId, rows, canEdit }: OtherSectionProps) {
   const t = useTranslations("otherItems");
   const router = useRouter();
-  const [, startTransition] = useTransition();
+  // `pending` stays true until router.refresh() has landed, so no mutation is sent from a stale list (review-8 #2).
+  const [pending, startTransition] = useTransition();
   const [mode, setMode] = useState<"read" | "edit">("read");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [drawer, setDrawer] = useState<Drawer>(null);
   const [deleting, setDeleting] = useState<EnrichedExtraItem | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const busy = saving || pending;
   const [error, setError] = useState<string | null>(null);
 
   const url = `/api/v1/orgs/${orgSlug}/projects/${projectId}/extra-items`;
 
   /** PUT the whole list. True on success (the page is then refreshed from the server). */
   const put = useCallback(async (next: unknown[], failure: string): Promise<boolean> => {
-    setBusy(true);
+    setSaving(true);
     setError(null);
     try {
       const res = await fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ extraItems: next }) });
@@ -90,7 +95,7 @@ export function OtherSection({ orgSlug, projectId, rows, canEdit }: OtherSection
       setError(failure);
       return false;
     } finally {
-      setBusy(false);
+      setSaving(false);
     }
   }, [url, router]);
 
@@ -102,11 +107,11 @@ export function OtherSection({ orgSlug, projectId, rows, canEdit }: OtherSection
     setMenu({ x: r.left, y: r.bottom + 4 });
   }
   const menuItems = [
-    { label: t("menuInventory"), onClick: () => { setMenu(null); setError(null); setDrawer({ kind: "picker" }); } },
-    { label: t("menuCustom"), onClick: () => { setMenu(null); setError(null); setDrawer({ kind: "custom" }); } },
+    { label: t("menuInventory"), icon: <BoxIcon />, onClick: () => { setMenu(null); setError(null); setDrawer({ kind: "picker" }); } },
+    { label: t("menuCustom"), icon: <TextIcon />, onClick: () => { setMenu(null); setError(null); setDrawer({ kind: "custom" }); } },
   ];
   const addButton = (label: string, testId: string) => (
-    <button type="button" data-testid={testId} aria-haspopup="menu" aria-expanded={menu !== null} disabled={full} onClick={openMenu} className={SM}>
+    <button type="button" data-testid={testId} aria-haspopup="menu" aria-expanded={menu !== null} disabled={full || busy} onClick={openMenu} className={SM}>
       {label}
       <Chev />
     </button>
@@ -133,9 +138,9 @@ export function OtherSection({ orgSlug, projectId, rows, canEdit }: OtherSection
           <th colSpan={2} className={`${TH} text-right`}>
             <div className="flex min-h-6 items-center justify-end">
               {canEdit && mode === "edit" ? (
-                <button type="button" data-testid="other-done" className={XSP} onClick={() => setMode("read")}><Check />{t("done")}</button>
+                <button type="button" data-testid="other-done" disabled={busy} className={XSP} onClick={() => setMode("read")}><Check />{t("done")}</button>
               ) : canEdit && rows.length > 0 ? (
-                <button type="button" data-testid="other-edit" className={XS} onClick={() => setMode("edit")}><Pencil />{t("edit")}</button>
+                <button type="button" data-testid="other-edit" disabled={busy} className={XS} onClick={() => setMode("edit")}><Pencil />{t("edit")}</button>
               ) : null}
             </div>
           </th>
@@ -159,8 +164,8 @@ export function OtherSection({ orgSlug, projectId, rows, canEdit }: OtherSection
               <td colSpan={2} className={`${TD} py-1`}>
                 {mode === "edit" && canEdit ? (
                   <div className="flex justify-end gap-0.5">
-                    <button type="button" data-testid="other-row-edit" aria-label={t("editRow", { name: rowName(r) })} className={ICON24} onClick={() => { setError(null); setDrawer({ kind: "edit", id: r.id }); }}><Pencil /></button>
-                    <button type="button" data-testid="other-row-delete" aria-label={t("deleteRow", { name: rowName(r) })} className={`${ICON24} hover:text-[var(--color-status-failed-text)]`} onClick={() => { setError(null); setDeleting(r); }}><Trash /></button>
+                    <button type="button" data-testid="other-row-edit" disabled={busy} aria-label={t("editRow", { name: rowName(r) })} className={ICON24} onClick={() => { setError(null); setDrawer({ kind: "edit", id: r.id }); }}><Pencil /></button>
+                    <button type="button" data-testid="other-row-delete" disabled={busy} aria-label={t("deleteRow", { name: rowName(r) })} className={`${ICON24} hover:text-[var(--color-status-failed-text)]`} onClick={() => { setError(null); setDeleting(r); }}><Trash /></button>
                   </div>
                 ) : null}
               </td>
@@ -215,7 +220,7 @@ export function OtherSection({ orgSlug, projectId, rows, canEdit }: OtherSection
       <ConfirmDialog
         isOpen={deleting !== null}
         title={t("deleteTitle")}
-        message={deleting ? t("deleteBody", { name: rowName(deleting) }) : ""}
+        message={deleting ? t.rich("deleteBody", { name: rowName(deleting), b: (chunks) => <b>{chunks}</b> }) : ""}
         errorMessage={deleting ? error : null}
         confirmLabel={t("delete")}
         pendingAction={busy ? "confirm" : null}
@@ -334,14 +339,17 @@ function PickerDrawer({ orgSlug, projectId, takenCodes, busy, error, onClose, on
       }
     >
       <FailBox message={error ?? loadError} />
+      <div className="relative">
+      <SearchIcon />
       <input
         data-testid="other-picker-search"
         value={q}
         onChange={(e) => setQ(e.target.value)}
         aria-label={t("searchLabel")}
         placeholder={t("searchLabel")}
-        className="h-8 w-full rounded-full border border-border bg-bg-white px-3 text-[13px] text-text-body outline-none placeholder:text-text-muted focus:border-primary"
+        className="h-8 w-full rounded-full border border-border bg-bg-white pl-[30px] pr-3 text-[13px] text-text-body outline-none placeholder:text-text-muted focus:border-primary"
       />
+      </div>
       <div className="mt-3 flex flex-wrap gap-2">
         {chips.map((c) => (
           <button key={c.key} type="button" aria-pressed={chip === c.key} onClick={() => setChip(c.key)} className={`${C.chip} ${chip === c.key ? C.chipOn : C.chipOff}`}>
@@ -429,7 +437,7 @@ function ItemDrawer({ row, busy, error, onClose, onSubmit }: {
       {inv ? (
         <div className="mb-4 grid grid-cols-2 gap-x-6 rounded-sm border border-border bg-bg-subtle px-4 py-3">
           <div className="flex flex-col gap-px"><span className="text-[10.5px] font-extrabold uppercase tracking-wide text-text-muted">{t("colCode")}</span><span className="font-mono text-xs font-bold text-text-heading">{inv.code}</span></div>
-          <div className="flex flex-col gap-px"><span className="text-[10.5px] font-extrabold uppercase tracking-wide text-text-muted">{t("unit")}</span><span className="text-[13px] font-bold text-text-heading">{unitSymbol(inv.itemUnit)}</span></div>
+          <div className="flex flex-col gap-px"><span className="text-[10.5px] font-extrabold uppercase tracking-wide text-text-muted">{t("unit")}</span><span className="text-[13px] font-bold text-text-heading">{MEASUREMENT_UNITS.find((u) => u.value === inv.itemUnit)?.label ?? inv.itemUnit}</span></div>
         </div>
       ) : (
         <div className="mb-4 flex flex-col gap-1.5">
@@ -441,7 +449,10 @@ function ItemDrawer({ row, busy, error, onClose, onSubmit }: {
       <div className={inv ? "" : "grid grid-cols-2 gap-3"}>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="other-qty" className={C.label}>{t("quantity")}</label>
-          <input id="other-qty" data-testid="other-qty" inputMode="decimal" value={quantity} autoFocus={!!inv} aria-invalid={show(errs.quantity) ? true : undefined} onChange={(e) => { setTouched(true); setQuantity(e.target.value); }} className={`${C.input} text-right tabular-nums ${inv ? "w-[180px]" : ""} ${show(errs.quantity) ? C.inErr : C.inOk}`} />
+          <div className={inv ? "flex w-[180px]" : "flex"}>
+            <input id="other-qty" data-testid="other-qty" inputMode="decimal" value={quantity} autoFocus={!!inv} aria-invalid={show(errs.quantity) ? true : undefined} onChange={(e) => { setTouched(true); setQuantity(e.target.value); }} className={`${C.input} text-right tabular-nums ${inv ? "rounded-r-none" : ""} ${show(errs.quantity) ? C.inErr : C.inOk}`} />
+            {inv ? <span className="flex h-[34px] items-center rounded-r-sm border border-l-0 border-border bg-bg-subtle px-2 text-[11.5px] font-bold text-text-muted">{formatUnit(inv.itemUnit, 2)}</span> : null}
+          </div>
           {show(errs.quantity) ? <p className={C.err}>{t("errQty")}</p> : null}
         </div>
         {inv ? null : (

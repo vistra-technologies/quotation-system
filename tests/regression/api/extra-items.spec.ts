@@ -8,7 +8,7 @@
 import { test, expect } from "../fixtures/test";
 import { covers } from "../fixtures/covers";
 import { registerNegatives, GHOST, type Ctx } from "./api-matrix";
-import { foreignProjectId } from "./project-helpers";
+import { foreignProjectId, createLedgered, distributorCompanyId, tag } from "./project-helpers";
 import { body } from "./quotation-helpers";
 import { rgrSetProjectStatus } from "../../e2e/db-helpers";
 
@@ -178,6 +178,26 @@ test.describe("extra-items options: the Inventory picker list (Q-D65)", () => {
       }
     } finally {
       await as.admin.patch(url(`/inventory/${inactive.id}`), { data: { active: true } });
+    }
+  });
+
+  test("Q-D65: a distributor and an architect (no MANAGE_PRICING) read the options on their own company's project and write Other rows", async ({ as, run, ledger, url }) => {
+    test.setTimeout(120_000);
+    const co = await distributorCompanyId({ run, as });
+    for (const who of ["distributor", "architect"] as const) {
+      const g = as[who];
+      const { id: projectId, body: pb } = await createLedgered(g, { run, ledger }, "project", { name: `${run.prefix}opt-${who}-${tag()}`, currency: "AED" });
+      expect(projectId, JSON.stringify(pb)).not.toBeNull();
+      expect((pb.project as { externalCompanyId: string }).externalCompanyId).toBe(co);
+      // the pricing-gated list stays closed to them; the options list is open
+      expect((await g.get(url("/inventory"))).status(), `${who}: GET /inventory`).toBe(403);
+      const r = await body<{ items: Opt[] }>(await g.get(`${eiUrl(url, projectId!)}/options`), 200);
+      expect(r.items.length, `${who}: options not empty`).toBeGreaterThan(0);
+      for (const item of r.items) expect(Object.keys(item).sort(), who).toEqual(["code", "componentTypeId", "name", "unit"]);
+      // and they can add an Inventory row picked from it
+      const first = r.items[0];
+      const put = await body<{ extraItems: EI[] }>(await g.put(eiUrl(url, projectId!), { data: { extraItems: [{ kind: "INVENTORY", code: first.code, quantity: 1 }] } }), 200);
+      expect(put.extraItems[0].code, who).toBe(first.code);
     }
   });
 

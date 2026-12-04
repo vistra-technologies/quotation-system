@@ -27,10 +27,10 @@ import { runPassword, signIn } from "../api/sign-in";
 import { coversPage } from "../fixtures/covers";
 import type { Role, RunState } from "../fixtures/run-state";
 import { deniedRolesFor, ROLES, ROLE_PERMISSIONS } from "../api/permissions";
-import { distributorCompanyId, glassConfig, orgApi, tag } from "../api/project-helpers";
+import { distributorCompanyId, glassConfig, orgApi, tag, createLedgered, expectSubmitted, oneCellDesign } from "../api/project-helpers";
 import { ok } from "../api/design-helpers";
-import { addSelection, sharedItems } from "../journeys/journey-helpers";
-import { doorCfg } from "../engine/materials";
+import { addSelection, sharedItems, buildRoom, wallOf, PLAIN, T } from "../journeys/journey-helpers";
+import { doorCfg, glassCfg } from "../engine/materials";
 import { rgrSetSelectionConfig, rgrSetProjectStatus } from "../../e2e/db-helpers";
 import { isSubdomain, orgUrl } from "../../e2e/helpers";
 import {
@@ -2642,7 +2642,7 @@ test.describe("Stage 40 B5: Summary Other section", () => {
 
       // Custom item: Add disabled until valid; messages per M5
       await addMenu.click();
-      await page.getByRole("button", { name: "Custom item", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Custom item" }).click();
       const drawer = page.getByRole("dialog", { name: "Add custom item" });
       await expect(drawer).toBeVisible();
       const add = drawer.getByTestId("other-item-save");
@@ -2668,7 +2668,7 @@ test.describe("Stage 40 B5: Summary Other section", () => {
       // Inventory item through the picker; the added code reads "In Other" next time
       await page.getByTestId("other-edit").click();
       await page.getByTestId("other-add-item").click();
-      await page.getByRole("button", { name: "Inventory item", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Inventory item" }).click();
       const picker = page.getByRole("dialog", { name: "Add Inventory item" });
       await picker.getByTestId("other-picker-search").fill(item.code);
       await picker.locator(`[data-testid="other-picker-option"][data-code="${item.code}"]`).click();
@@ -2692,6 +2692,8 @@ test.describe("Stage 40 B5: Summary Other section", () => {
           confirm.getByRole("button", { name: "Delete", exact: true }).click(),
         ]);
         expect(del.status(), await del.text()).toBe(200);
+        // wait for the refreshed list before the next delete: a stale list would re-send the deleted row (review-8 #2)
+        if (i === 0) await expect(section.getByTestId("other-row")).toHaveCount(1);
       }
       await expect(section.getByText("No other items")).toBeVisible();
       await page.getByTestId("other-done").click();
@@ -2714,5 +2716,42 @@ test.describe("Stage 40 B5: Summary Other section", () => {
     } finally {
       await rgrSetProjectStatus(w2.projectId, "DRAFT");
     }
+  });
+});
+
+// Stage 40 B5 (UI AC3, S40-D8, Q-D63): the Summary items-changed notice is for QUOTE holders only. The project belongs to
+// the distributor company so the architect (no QUOTE) can open its Summary; the quotation is created through the API.
+test.describe("Stage 40 B5: Summary items-changed notice", () => {
+  test("UI AC3: after an Other edit a QUOTE holder sees 'Other items changed after quotation <number> was priced.' with Open Quotation; an architect still loads the Summary without it", async ({ browser, run, f, as, ledger }) => {
+    test.setTimeout(240_000);
+    const c = { as, f, run };
+    const glass = await sharedItems(c, "GLASS");
+    const co = await distributorCompanyId({ run, as });
+    const { res, id: projectId } = await createLedgered(as.admin, { run, ledger }, "project", { name: `${run.prefix}b5notice-${tag()}`, currency: "AED", externalCompanyId: co });
+    expect(res.status(), await res.text()).toBe(201);
+    const selId = await addSelection(as.admin, run.testOrg.slug, projectId!, "GLASS", `${run.prefix}B5 Glass`, glassCfg(glass));
+    const room = await buildRoom(as.admin, run.testOrg.slug, run.prefix, projectId!, [wallOf(2000, 2400), PLAIN, PLAIN, PLAIN]);
+    const part = await as.admin.patch(T(c, `/partitions/${room.partitionIds[0]}`), { data: { heightMm: 2400, design: oneCellDesign(selId) } });
+    expect(part.status(), await part.text()).toBe(200);
+    await expectSubmitted(await as.admin.post(T(c, `/projects/${projectId}/submit-design`)));
+    const created = await as.admin.post(T(c, `/projects/${projectId}/quotation`));
+    expect(created.status(), await created.text()).toBe(201);
+    const number = (JSON.parse(await created.text()) as { quotation: { number: string } }).quotation.number;
+    const put = await as.admin.put(T(c, `/projects/${projectId}/extra-items`), { data: { extraItems: [{ kind: "FREE", name: `${run.prefix}Late`, quantity: 1, unit: "pieces" }] } });
+    expect(put.status(), await put.text()).toBe(200);
+
+    await withPage({ browser, run }, "admin", undefined, async (o) => {
+      await o.page.goto(orgTarget(run, `/projects/${projectId}/summary`));
+      const notice = o.page.getByTestId("items-changed-notice").filter({ visible: true });
+      await expect(notice).toContainText(`Other items changed after quotation ${number} was priced.`);
+      await expect(notice.getByRole("link", { name: "Open Quotation" })).toHaveAttribute("href", /\/projects\/[^/]+\/quotation$/);
+      expect((await notice.textContent()) ?? "").not.toMatch(/[–—]/);
+    });
+    await withPage({ browser, run }, "architect", undefined, async (o) => {
+      await o.page.goto(orgTarget(run, `/projects/${projectId}/summary`));
+      await expect(o.page.getByRole("button", { name: /^Recompute$/ })).toBeVisible();
+      await expect(o.page.getByTestId("other-section")).toBeVisible(); // the Other rows still show (read and edit are not QUOTE gated)
+      await expect(o.page.getByTestId("items-changed-notice")).toHaveCount(0);
+    });
   });
 });
