@@ -183,8 +183,8 @@ test("J6: formula set author → assign → new version → assign → what pinn
         expectLines(k3.materialList, glass, { profileL: { requirement: 20, quantity: 8 }, profileI: { requirement: 20, quantity: 7 }, profileU: { requirement: 8, quantity: 3 } }, "v3 perRun");
         expect((await recompute(p3.project.id)).materialList, "Recompute keeps the perRun quantity").toEqual(k3.materialList);
 
-        // Hotfix AC8: v4 = v3 body with profileL/I replaced by the eight v6 bottom+edge formulas and
-        // acousticGasket/whiteSeal set to the v6 (numerically unchanged) inline expressions.
+        // Hotfix AC8: v4 = v3 body with profileL/I replaced by the eight v5 bottom+edge formulas and
+        // acousticGasket/whiteSeal set to the v5 (numerically unchanged) inline expressions.
         // The reported room: closed, [PLAIN, PLAIN, Bottom 4000x4000 (glass1200 door1300 glass1500), Left 3000x4000].
         // Expected: L req 17.7 qty 8, I req 17.7 qty 8, gasket req 46.8, white seal req 23.4.
         const rv4 = await sa.post(`${SA}/formula-sets/${v3!.id}/version`, { data: {} });
@@ -221,7 +221,7 @@ test("J6: formula set author → assign → new version → assign → what pinn
         }
         body4.formulas = v4Formulas;
         const patched4 = (await json<{ formulaSet: FormulaSetDetail }>(await sa.patch(`${SA}/formula-sets/${v4.id}`, { data: { body: body4 } }))).formulaSet;
-        // Verify the stored body matches the v6 shape: bottom entries must have no aggregation (pool),
+        // Verify the stored body matches the v5 shape: bottom entries must have no aggregation (pool),
         // edge entries must carry aggregation "perRun". This distinguishes pool from perRun for the
         // bottom: pool = ceil(total/perUnit), perRun = sum of ceil(each_partition/perUnit).
         const pf4 = (patched4.body as Body).formulas;
@@ -252,7 +252,7 @@ test("J6: formula set author → assign → new version → assign → what pinn
           profileU: { requirement: 5.7, quantity: 2 },
           acousticGasket: 46.8,
           whiteSeal: 23.4,
-        }, "v4 v6-shape reported room");
+        }, "v4 v5-shape reported room");
         expect((await recompute(p4.project.id)).materialList, "Recompute keeps the v4 quantities").toEqual(k4.materialList);
 
         // Batch 2 AC3: v5 = Stage 40 v6 body (35 formulas: doorCloser, framedDoorSeal, doorGlass).
