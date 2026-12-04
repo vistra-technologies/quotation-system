@@ -502,3 +502,14 @@ test("guard: Stage 38 mutating routes on a foreign slug are refused, the allowed
     assertMutationAllowed(method, `/api/v1/orgs/rgr-abc-b${tail}`, ALLOWED);
   }
 });
+
+test("guard: Stage 40 Batch 4 extra-items PUT on a foreign slug is refused", () => {
+  const routes: Array<[string, string]> = [
+    ["PUT", "/projects/p1/extra-items"],
+  ];
+  for (const [method, tail] of routes) {
+    assert.throws(() => assertMutationAllowed(method, `/api/v1/orgs/cloisons${tail}`, ALLOWED), GuardError, `${method} cloisons${tail}`);
+    assertMutationAllowed(method, `/api/v1/orgs/e2e-testorg${tail}`, ALLOWED);
+    assertMutationAllowed(method, `/api/v1/orgs/rgr-abc-b${tail}`, ALLOWED);
+  }
+});
