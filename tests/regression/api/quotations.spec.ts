@@ -547,7 +547,7 @@ test.describe("Test Org price writers kept in this file", () => {
 const eiUrl2 = (url: (p: string) => string, projectId: string) => url(`/projects/${projectId}/extra-items`);
 const qUrl2 = (url: (p: string) => string, projectId: string, tail = "") => url(`/projects/${projectId}/quotation${tail}`);
 
-test.describe("extra-items → quotation: Other lines in create/refresh/PATCH (AC3–AC6)", () => {
+test.describe("extra-items to quotation: Other lines in create/refresh/PATCH (AC3 to AC6)", () => {
   test("AC3: quotation create includes Other lines; INVENTORY priced, FREE null-priced; incomplete", async ({ as, f, url }) => {
     test.setTimeout(180_000);
     const projectId = await submittedWall(f, as, url);
@@ -662,6 +662,129 @@ test.describe("extra-items → quotation: Other lines in create/refresh/PATCH (A
       );
       expect(q1.quotation.lines.find((l) => l.source === "OTHER" && l.code === item.code)?.unitPrice).toBe("75.00");
       expect(q1.quotation.lines.find((l) => l.source === "OTHER" && l.key === freeId)?.unitPrice).toBe("250.00");
+    } finally {
+      await restoreMaterial();
+      await restoreOther();
+    }
+  });
+
+  test("AC7: Reset all prices keeps Other INVENTORY line's key and source; FREE Other line is untouched", async ({ as, f, url }) => {
+    test.setTimeout(240_000);
+    const projectId = await submittedWall(f, as, url);
+    const codes = await materialCodes(as.admin, url, projectId);
+    const item = await f.inventoryItem({ measurementUnit: "pieces" });
+    const { restore: restoreMaterial } = await priceItems(as.admin, url, codes, "AED");
+    const invData = await body<{ items: { id: string; code: string; prices: PriceRow[] }[] }>(await as.admin.get(url("/inventory")), 200);
+    const otherItem = invData.items.find((i) => i.code === item.code);
+    expect(otherItem, "other item in inventory").toBeTruthy();
+    const priorPrices = otherItem!.prices.map(({ currency, price, minPrice, allowAbove }) => ({ currency, price, minPrice, allowAbove }));
+    const restoreOther = async () => {
+      const r = await as.admin.put(url(`/inventory/${otherItem!.id}/prices`), { data: priorPrices });
+      expect(r.status(), await r.text()).toBe(200);
+    };
+    try {
+      await as.admin.put(url(`/inventory/${otherItem!.id}/prices`), {
+        data: [...priorPrices.filter((p) => p.currency !== "AED"), { currency: "AED", price: "80.00", minPrice: "60.00", allowAbove: false }],
+      });
+      const invId = "66666666-6666-4666-8666-666666666666";
+      const freeId = "77777777-7777-4777-8777-777777777777";
+      await as.admin.put(eiUrl2(url, projectId), {
+        data: { extraItems: [
+          { id: invId, kind: "INVENTORY", code: item.code, quantity: 1 },
+          { id: freeId, kind: "FREE", name: "Handling", quantity: 1, unit: "pieces" },
+        ] },
+      });
+      await as.member.post(qUrl2(url, projectId)); // create
+      // Edit the INVENTORY Other line by its key to diverge from the default
+      await as.member.patch(qUrl2(url, projectId, "/lines"), { data: { code: invId, unitPrice: "60.00" } });
+      // Reset all prices
+      const r = await body<{ quotation: { lines: Array<{ code: string; key?: string; source?: string; unitPrice: string | null }> } }>(
+        await as.member.post(qUrl2(url, projectId, "/reset-prices")), 200,
+      );
+      const invLine = r.quotation.lines.find((l) => l.source === "OTHER" && l.key === invId);
+      expect(invLine, "INVENTORY Other line after Reset all").toBeTruthy();
+      expect(invLine!.key).toBe(invId);
+      expect(invLine!.source).toBe("OTHER");
+      expect(invLine!.unitPrice).toBe("80.00"); // reset to Inventory max
+      // FREE line is left untouched (no Inventory price to reset to)
+      const freeLine = r.quotation.lines.find((l) => l.source === "OTHER" && l.key === freeId);
+      expect(freeLine, "FREE Other line after Reset all").toBeTruthy();
+      expect(freeLine!.source).toBe("OTHER");
+      expect(freeLine!.key).toBe(freeId);
+    } finally {
+      await restoreMaterial();
+      await restoreOther();
+    }
+  });
+
+  test("AC8: Refresh drops Other lines when extra items cleared", async ({ as, f, url }) => {
+    test.setTimeout(180_000);
+    const projectId = await submittedWall(f, as, url);
+    const codes = await materialCodes(as.admin, url, projectId);
+    const { restore } = await priceItems(as.admin, url, codes, "AED");
+    try {
+      await as.admin.put(eiUrl2(url, projectId), {
+        data: { extraItems: [{ kind: "FREE", name: "Setup fee", quantity: 1, unit: "pieces" }] },
+      });
+      const q0 = await body<{ quotation: { lines: Array<{ source?: string }> } }>(await as.member.post(qUrl2(url, projectId)), 201);
+      expect(q0.quotation.lines.some((l) => l.source === "OTHER")).toBe(true);
+      // Clear extra items
+      await as.admin.put(eiUrl2(url, projectId), { data: { extraItems: [] } });
+      // Refresh: Other lines should be gone
+      const q1 = await body<{ quotation: { lines: Array<{ source?: string }> } }>(
+        await as.member.post(qUrl2(url, projectId, "/refresh")), 200,
+      );
+      expect(q1.quotation.lines.some((l) => l.source === "OTHER")).toBe(false);
+    } finally {
+      await restore();
+    }
+  });
+
+  test("AC9: PATCH lines price=0 on a null-ranged Other line is refused (400)", async ({ as, f, url }) => {
+    test.setTimeout(180_000);
+    const projectId = await submittedWall(f, as, url);
+    const codes = await materialCodes(as.admin, url, projectId);
+    const { restore } = await priceItems(as.admin, url, codes, "AED");
+    try {
+      const freeId = "88888888-8888-4888-8888-888888888888";
+      await as.admin.put(eiUrl2(url, projectId), {
+        data: { extraItems: [{ id: freeId, kind: "FREE", name: "Miscellaneous", quantity: 1, unit: "pieces" }] },
+      });
+      await as.member.post(qUrl2(url, projectId)); // create (FREE line is null-priced)
+      // Try to set price=0 on the FREE Other line (null-ranged)
+      const r = await as.member.patch(qUrl2(url, projectId, "/lines"), { data: { code: freeId, unitPrice: "0.00" } });
+      expect(r.status(), await r.text()).toBe(400);
+    } finally {
+      await restore();
+    }
+  });
+
+  test("S40-D9: unpriced INVENTORY Other code appears in calculation missingPrices (prices restored)", async ({ as, f, url }) => {
+    test.setTimeout(240_000);
+    const projectId = await submittedWall(f, as, url);
+    const codes = await materialCodes(as.admin, url, projectId);
+    // Price all material-list codes so the only unpriced entry comes from Other
+    const { restore: restoreMaterial } = await priceItems(as.admin, url, codes, "AED");
+    const item = await f.inventoryItem({ measurementUnit: "pieces" });
+    const invData = await body<{ items: { id: string; code: string; prices: PriceRow[] }[] }>(await as.admin.get(url("/inventory")), 200);
+    const otherItem = invData.items.find((i) => i.code === item.code);
+    expect(otherItem, "other item in inventory").toBeTruthy();
+    const priorPrices = otherItem!.prices.map(({ currency, price, minPrice, allowAbove }) => ({ currency, price, minPrice, allowAbove }));
+    const restoreOther = async () => {
+      const r = await as.admin.put(url(`/inventory/${otherItem!.id}/prices`), { data: priorPrices });
+      expect(r.status(), await r.text()).toBe(200);
+    };
+    try {
+      // Remove AED price so this Other item is unpriced
+      await as.admin.put(url(`/inventory/${otherItem!.id}/prices`), {
+        data: priorPrices.filter((p) => p.currency !== "AED"),
+      });
+      await as.admin.put(eiUrl2(url, projectId), {
+        data: { extraItems: [{ kind: "INVENTORY", code: item.code, quantity: 1 }] },
+      });
+      type Calc = { missingPrices: { currency: string; items: { code: string; name: string }[] } };
+      const calc = await body<Calc>(await as.admin.get(url(`/projects/${projectId}/calculation`)), 200);
+      expect(calc.missingPrices.items.map((i) => i.code)).toContain(item.code);
     } finally {
       await restoreMaterial();
       await restoreOther();

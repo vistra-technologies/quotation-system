@@ -33,7 +33,7 @@ const LABELS: QuotationPdfLabels = {
   discount: (p) => (p ? `Discount ${p}%` : "Discount"),
   tax: (p) => `Tax ${p}%`,
   total: "Total",
-  otherSectionTitle: "Other Items",
+  otherSectionTitle: "Other",
   footerPage: (p, t) => `Page ${p} of ${t}`,
 };
 

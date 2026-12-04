@@ -145,7 +145,8 @@ export async function listProjectsPaginated(
       skip: (page - 1) * pageSize,
       take: pageSize,
       // configSnapshot is 3-30 KB/row and never needed in lists (Stage 22 B3, D-10).
-      omit: { configSnapshot: true },
+      // extraItems JSONB (up to 50 rows) is also never needed in lists (Stage 40 B4).
+      omit: { configSnapshot: true, extraItems: true },
       include: {
         externalCompany: { select: { id: true, name: true } },
         createdBy: { select: { id: true, name: true, username: true } },

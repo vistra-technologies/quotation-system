@@ -76,7 +76,7 @@ export interface ViewContext {
    * never receives the org's price floor. `anyLineEdited` stays (the Reset button state).
    */
   showRange: boolean;
-  /** `Project.extraItemsUpdatedAt` — for the `itemsChanged` flag (S40-D8). */
+  /** `Project.extraItemsUpdatedAt`: used for the `itemsChanged` flag (S40-D8). */
   extraItemsUpdatedAt?: Date | null;
 }
 

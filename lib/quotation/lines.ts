@@ -156,8 +156,10 @@ export function repriceLines(existing: ReadonlyArray<QuotationLine>, prices: Rea
     ok: true,
     lines: existing.map((l) => {
       const p = prices.get(l.code);
-      // A line with a current ItemPrice: reset to the Inventory price (edits discarded)
-      if (p) return atCurrentPrice(l, p);
+      // A line with a current ItemPrice: reset to the Inventory price (edits discarded).
+      // Preserve key and source from the existing line so Other lines keep their row id and
+      // section membership (CRITICAL: withPrice always writes key=code, source="MATERIAL").
+      if (p) return { ...atCurrentPrice(l, p), key: l.key ?? l.code, source: l.source ?? "MATERIAL" };
       // No current price: leave untouched (S40-D7: a typed price or null carries through)
       return l;
     }),

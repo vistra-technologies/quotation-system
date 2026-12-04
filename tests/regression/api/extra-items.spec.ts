@@ -3,13 +3,14 @@
  * GET/PUT /api/v1/orgs/[orgSlug]/projects/[projectId]/extra-items
  *
  * This file covers: role/tenancy matrix, AC2 store/retrieve, AC2 error cases.
- * Tests that write Test Org item prices (AC3–AC6) live in quotations.spec.ts per the ONE-WORKER RULE.
+ * Tests that write Test Org item prices (AC3 to AC6) live in quotations.spec.ts per the ONE-WORKER RULE.
  */
 import { test, expect } from "../fixtures/test";
 import { covers } from "../fixtures/covers";
 import { registerNegatives, GHOST, type Ctx } from "./api-matrix";
 import { foreignProjectId } from "./project-helpers";
 import { body } from "./quotation-helpers";
+import { rgrSetProjectStatus } from "../../e2e/db-helpers";
 
 covers("GET /api/v1/orgs/[orgSlug]/projects/[projectId]/extra-items");
 covers("PUT /api/v1/orgs/[orgSlug]/projects/[projectId]/extra-items");
@@ -46,6 +47,18 @@ registerNegatives([
         status: 400,
       },
       { name: "over 50 rows", body: { extraItems: Array.from({ length: 51 }, (_, i) => ({ kind: "FREE", name: `Item ${i}`, quantity: 1, unit: "pieces" })) }, status: 400 },
+      { name: "non-UUID row id", body: { extraItems: [{ id: "not-a-uuid", kind: "FREE", name: "x", quantity: 1, unit: "pieces" }] }, status: 400 },
+      {
+        name: "duplicate row id",
+        body: {
+          extraItems: [
+            { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", kind: "FREE", name: "first", quantity: 1, unit: "pieces" },
+            { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", kind: "FREE", name: "second", quantity: 1, unit: "pieces" },
+          ],
+        },
+        status: 400,
+      },
+      { name: "FREE row missing unit", body: { extraItems: [{ kind: "FREE", name: "x", quantity: 1 }] }, status: 400 },
     ],
   },
 ]);
@@ -102,5 +115,34 @@ test.describe("extra-items: basic GET/PUT (AC2)", () => {
       data: { extraItems: [{ kind: "INVENTORY", code: "nonexistent-code-zzz-404", quantity: 1 }] },
     });
     expect(r.status(), await r.text()).toBe(400);
+  });
+
+  test("PUT error: inactive inventory code returns 400 (AC2)", async ({ as, f, url }) => {
+    test.setTimeout(90_000);
+    const projectId = (await f.project()).id;
+    const item = await f.inventoryItem({ measurementUnit: "pieces" });
+    // Deactivate the item, then verify PUT refuses it
+    try {
+      const deactivate = await as.admin.patch(url(`/inventory/${item.id}`), { data: { active: false } });
+      expect(deactivate.status(), await deactivate.text()).toBe(200);
+      const r = await as.admin.put(eiUrl(url, projectId), {
+        data: { extraItems: [{ kind: "INVENTORY", code: item.code, quantity: 1 }] },
+      });
+      expect(r.status(), await r.text()).toBe(400);
+    } finally {
+      await as.admin.patch(url(`/inventory/${item.id}`), { data: { active: true } });
+    }
+  });
+
+  test("PUT error: not-DRAFT project returns 409 (S40-D5)", async ({ as, f, url }) => {
+    test.setTimeout(60_000);
+    const projectId = (await f.project()).id;
+    try {
+      await rgrSetProjectStatus(projectId, "SUBMITTED");
+      const r = await as.admin.put(eiUrl(url, projectId), { data: { extraItems: [] } });
+      expect(r.status(), await r.text()).toBe(409);
+    } finally {
+      await rgrSetProjectStatus(projectId, "DRAFT");
+    }
   });
 });

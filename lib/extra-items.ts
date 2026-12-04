@@ -40,6 +40,7 @@ export type EnrichedExtraItem =
 
 const MAX_ROWS = 50;
 const MAX_NAME_LENGTH = 120;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Returns ExtraItem[] or an error string (400). */
 export function parseExtraItemsInput(raw: unknown[]): ExtraItem[] | string {
@@ -47,6 +48,7 @@ export function parseExtraItemsInput(raw: unknown[]): ExtraItem[] | string {
   if (raw.length > MAX_ROWS) return `extraItems must have at most ${MAX_ROWS} rows`;
 
   const inventoryCodes = new Set<string>();
+  const rowIds = new Set<string>();
   const out: ExtraItem[] = [];
 
   for (let i = 0; i < raw.length; i++) {
@@ -62,7 +64,21 @@ export function parseExtraItemsInput(raw: unknown[]): ExtraItem[] | string {
       return `extraItems[${i}]: kind must be "INVENTORY" or "FREE"`;
     }
 
-    const id = typeof r.id === "string" && r.id.trim() !== "" ? r.id.trim() : crypto.randomUUID();
+    // S40-D4: id must be UUID-shaped when provided; otherwise the server assigns one.
+    // A non-UUID id is refused (not silently replaced) to prevent collisions with other ids.
+    let id: string;
+    if (r.id !== undefined && r.id !== null) {
+      if (typeof r.id !== "string" || !UUID_RE.test(r.id)) {
+        return `extraItems[${i}]: id must be a UUID (xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)`;
+      }
+      id = r.id;
+    } else {
+      id = crypto.randomUUID();
+    }
+    if (rowIds.has(id)) {
+      return `extraItems[${i}]: duplicate row id "${id}"`;
+    }
+    rowIds.add(id);
 
     if (r.kind === "INVENTORY") {
       if (typeof r.code !== "string" || r.code.trim() === "") {
