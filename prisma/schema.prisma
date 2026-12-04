@@ -456,6 +456,9 @@ model Project {
   formulaSetId         String?
   formulaSet           FormulaSet?      @relation(fields: [formulaSetId], references: [id], onDelete: Restrict)
   calculation          ProjectCalculation?
+  // Stage 40 Batch 4: Other-section items stored as JSONB on the project (S40-D4/D5/D8).
+  extraItems           Json      @default("[]")
+  extraItemsUpdatedAt  DateTime?
   // Stage 38: deleted with the project (Cascade); one per project in the UI, schema keeps projectId non-unique (S38-D2).
   quotations           Quotation[]
 
