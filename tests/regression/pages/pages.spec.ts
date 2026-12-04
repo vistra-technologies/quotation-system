@@ -2274,7 +2274,9 @@ test.describe("Stage 37 B3: Inventory list and drawer, throwaway org B", () => {
 
         // Priced / Unpriced chips
         const priced = page.getByRole("button", { name: "Priced", exact: true });
-        const unpriced = page.getByRole("button", { name: "Unpriced", exact: true });
+        // /^Unpriced/ not exact: when the count pill is showing the button's computed accessible name
+        // becomes "Unpriced N items" (ACCNAME 1.1 step 2F.iii.c) — a prefix match survives the pill (Q-D58).
+        const unpriced = page.getByRole("button", { name: /^Unpriced/ });
 
         // Stage 40 B3b (Q-D58): amber count pill inside the Unpriced chip; count = unpriced items in this tab
         // (i2 and i3 are unpriced in `cur` in this type tab). Hidden at 0 but always present for the chip.
@@ -2371,7 +2373,7 @@ test.describe("Stage 37 B3: Inventory list and drawer, throwaway org B", () => {
 
         // Stage 40 B3b (Q-D58): ?price=unpriced deep link preselects the Unpriced chip; combinable with ?type=.
         await page.goto(orgUrl(run.orgB.slug, `/admin/inventory?price=unpriced&type=${type.code}`));
-        await expect(page.getByRole("button", { name: "Unpriced", exact: true })).toHaveAttribute("aria-pressed", "true");
+        await expect(page.getByRole("button", { name: /^Unpriced/ })).toHaveAttribute("aria-pressed", "true");
         await expect(page.getByRole("tab", { name: new RegExp(`^${type.name}`) })).toHaveAttribute("aria-selected", "true");
         await expect(rowId(i1)).toHaveCount(0); // priced in cur
         await expect(rowId(i2)).toHaveCount(1);
@@ -2379,7 +2381,7 @@ test.describe("Stage 37 B3: Inventory list and drawer, throwaway org B", () => {
 
         // ?price=something (unknown value) is ignored: chip stays off
         await page.goto(orgUrl(run.orgB.slug, "/admin/inventory?price=something"));
-        await expect(page.getByRole("button", { name: "Unpriced", exact: true })).toHaveAttribute("aria-pressed", "false");
+        await expect(page.getByRole("button", { name: /^Unpriced/ })).toHaveAttribute("aria-pressed", "false");
 
         expect(await settledProblems(o)).toEqual([]);
       });
