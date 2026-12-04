@@ -229,6 +229,7 @@ export function QuotationPage(props: QuotationPageProps) {
         discount: (percent) => (percent ? t("pdfDiscountPercent", { percent }) : t("pdfDiscount")),
         tax: (percent) => t("pdfTax", { percent }),
         total: t("pdfTotal"),
+        otherSectionTitle: t("otherSectionTitle"),
         footerPage: (page, total) => t("pdfFooterPage", { page, total }),
       };
       const input = buildQuotationPdf(
