@@ -63,6 +63,9 @@
         },
         {
           "key": "dropSealCode"
+        },
+        {
+          "key": "doorThickness"
         }
       ]
     },
@@ -250,6 +253,34 @@
       "quantity": "calc.doorLeaf",
       "condition": "param.hasLeaf == 'Yes'",
       "materialCode": "{param.leafGlassGasket2Code}"
+    },
+    {
+      "id": "doorCloser",
+      "slot": "DOOR",
+      "unit": "pieces",
+      "grain": "CELL",
+      "quantity": "param.isDoubleLeaf == 'Yes' ? 2 : 1",
+      "condition": "param.hasLeaf == 'Yes'",
+      "materialCode": "DOOR-CLOSER"
+    },
+    {
+      "id": "framedDoorSeal",
+      "slot": "DOOR",
+      "unit": "pieces",
+      "grain": "CELL",
+      "quantity": "param.isDoubleLeaf == 'Yes' ? 2 : 1",
+      "condition": "param.hasLeaf == 'Yes'",
+      "materialCode": "FRAMED-DOOR-SEAL"
+    },
+    {
+      "id": "doorGlass",
+      "slot": "DOOR",
+      "unit": "m²",
+      "grain": "CELL",
+      "quantity": "cell.widthMm * cell.heightMm / 1000000",
+      "materialMatch": {
+        "itemType": "DOOR"
+      }
     },
     {
       "id": "profileU",

@@ -19,8 +19,9 @@ import { Guarded, createAllowance } from "../fixtures/clients";
 import { globalStateFailuresFile, withRecordedGlobalState } from "../fixtures/global-state";
 import { orgApi } from "../api/project-helpers";
 import { runPassword, signIn } from "../api/sign-in";
-import { doorCfg, expectLines, glassCfg, makeItemSet, orgItems, readCalc, type Calculation } from "../engine/materials";
+import { doorCfg, expectLines, glassCfg, makeItemSet, orgItems, readCalc, refused, type Calculation } from "../engine/materials";
 import { PLAIN, addSelection, buildRoom, designOf, typeIdIn, wallOf } from "./journey-helpers";
+import cloisonsV6Body from "../../unit/fixtures/cloisons_formula_set.v6.json";
 
 // materials-evaluate.test.ts, "cloisons formula set v2: no L/I profile or white seal above a transom door":
 const V2_QUANTITY = "(partition.widthMm + partition.heightMm*(partition.leftWallLike + partition.rightWallLike) - partition.doorWidthMm) / 1000";
@@ -47,6 +48,7 @@ test("J6: formula set author → assign → new version → assign → what pinn
   let v2: FormulaSetDetail | undefined;
   let v3: FormulaSetDetail | undefined;
   let v4: FormulaSetDetail | undefined;
+  let v5: FormulaSetDetail | undefined;
   try {
     expect((await signIn(ctx, org.slug, "admin", runPassword())).status()).toBe(200);
     const admin = new Guarded(ctx, createAllowance([org.slug], [org.id]));
@@ -252,6 +254,34 @@ test("J6: formula set author → assign → new version → assign → what pinn
           whiteSeal: 23.4,
         }, "v4 v6-shape reported room");
         expect((await recompute(p4.project.id)).materialList, "Recompute keeps the v4 quantities").toEqual(k4.materialList);
+
+        // Batch 2 AC3: v5 = Stage 40 v6 body (35 formulas: doorCloser, framedDoorSeal, doorGlass).
+        // DOOR-CLOSER and FRAMED-DOOR-SEAL are hardcoded codes with no inventory item in the throwaway org.
+        // Submit Design with a door cell is refused with UNRESOLVED_CODE for each.
+        const rv5 = await sa.post(`${SA}/formula-sets/${v4!.id}/version`, { data: {} });
+        v5 = (await json<{ formulaSet: FormulaSetDetail }>(rv5, 201)).formulaSet;
+        ledgerFormulaSet(sa, ledger, v5);
+        expect(v5).toMatchObject({ name, version: 5, locked: false });
+        await json(await sa.patch(`${SA}/formula-sets/${v5.id}`, { data: { body: cloisonsV6Body } }));
+        expect(await assign(v5.id)).toMatchObject({ activeFormulaSetId: v5.id, formulaSetLabel: `${name} v5` });
+
+        // Build a project with a door cell using the existing door items.
+        // Note: v6 uses cornerConnBigLeafCode (not cornerConnBigCode) so a MISSING_PARAM will appear for
+        // cornerConnBig; that is acceptable — the test only asserts the UNRESOLVED_CODE for DOOR-CLOSER.
+        const p5 = await json<{ project: { id: string; formulaSetId: string } }>(await admin.post(B("/projects"), { data: { name: `${run.prefix}j6-p5`, currency: "AED", projectLocation: "Dubai UAE" } }), 201);
+        expect(p5.project.formulaSetId).toBe(v5.id);
+        const { partitionIds: p5Ids } = await buildRoom(admin, org.slug, run.prefix, p5.project.id, [PLAIN, wallOf(2000, 3000), PLAIN]);
+        expect(p5Ids).toHaveLength(1);
+        const [p5WallId] = p5Ids;
+        // Use plain doorCfg (hasLeaf:"Yes") — doorCloser/framedDoorSeal fire when hasLeaf=='Yes',
+        // quantity defaults to 1 (isDoubleLeaf is absent/falsy). The hardcoded codes are what this test checks.
+        const ds5 = await addSelection(admin, org.slug, p5.project.id, "DOOR", `${run.prefix}J6 Door 5`, doorCfg(door));
+        await json(await admin.patch(B(`/partitions/${p5WallId}`), { data: { heightMm: 3000, design: designOf([[2000, [[3000, ds5]]]]) } }));
+        // Submit Design: expect 422 — DOOR-CLOSER and FRAMED-DOOR-SEAL are not in this org's inventory.
+        const submitResp5 = await admin.post(B(`/projects/${p5.project.id}/submit-design`), { data: {} });
+        const { problems: p5Problems } = await refused(submitResp5);
+        expect(p5Problems.some((p) => p.kind === "UNRESOLVED_CODE" && p.code === "DOOR-CLOSER"), "DOOR-CLOSER must give UNRESOLVED_CODE").toBe(true);
+        expect(p5Problems.some((p) => p.kind === "UNRESOLVED_CODE" && p.code === "FRAMED-DOOR-SEAL"), "FRAMED-DOOR-SEAL must give UNRESOLVED_CODE").toBe(true);
       },
       globalStateFailuresFile(run.storageDir),
     );
@@ -275,6 +305,9 @@ test("J6: formula set author → assign → new version → assign → what pinn
   ledger.remove(v2!.id);
   expect(await json(await sa.delete(`${SA}/formula-sets/${v3!.id}`))).toEqual({ id: v3!.id });
   ledger.remove(v3!.id);
+  // v5 is a child of v4; delete it first so v4 can be deleted.
+  expect(await json(await sa.delete(`${SA}/formula-sets/${v5!.id}`))).toEqual({ id: v5!.id });
+  ledger.remove(v5!.id);
   expect(await json(await sa.delete(`${SA}/formula-sets/${v4!.id}`))).toEqual({ id: v4!.id });
   ledger.remove(v4!.id);
   expect((await sa.get(`${SA}/formula-sets/${v2!.id}`)).status()).toBe(404);

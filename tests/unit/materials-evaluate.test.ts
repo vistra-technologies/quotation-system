@@ -1093,13 +1093,18 @@ describe("Stage 35 rule 8 — HIDDEN_PARAM at PARTITION grain", () => {
   });
 });
 
-// ─── Stage 39 (Q-D38): v5 corner pair worked example (Unit AC3) ───────────────
+// ─── Stage 39 (Q-D38) / Batch 2 rename: v5 fixture = production v5 (hotfix corner edge sub-formulas) ─
 
 import cloisonsV5 from "./fixtures/cloisons_formula_set.v5.json";
 import { resolveAndAggregate } from "../../lib/materials/resolve";
 import type { InventoryRow } from "../../lib/data/inventory";
 
-describe("v5 fixture worked example (perRun L and I)", () => {
+describe("v5 fixture (production v5: corner edge sub-formulas)", () => {
+  // Renamed from "v5 fixture worked example (perRun L and I)" — the v5 fixture now holds the
+  // hotfix content (32 formulas: profileLBottom/profileLLeftWallEdge/profileLRightWallEdge/
+  // profileLRightGlassCorner replacing the old perRun profileL, same for I).
+  // Values: closed-4 room gives same total 24.8 m requirement but split pool=14.0 + perRun=10.8;
+  // resolveAndAggregate gives 9 sticks (pool 5 + perRun 4) rather than 10 (all-perRun).
   const body = cloisonsV5 as unknown as FormulaSetBody;
   const glassDesign = (w: number): unknown => ({
     schemaVersion: 2,
@@ -1113,6 +1118,9 @@ describe("v5 fixture worked example (perRun L and I)", () => {
     ["AGASK-001", inv(1)], ["WSEAL-001", inv(1)],
   ]);
   const cfg = glassConfig({ woodWedgeCode: "", lConnectorCode: "", degreeConnectorCode: "", doorConnectorCode: "", straightConnectorCode: "" });
+
+  const lSubIds = ["profileLBottom", "profileLLeftWallEdge", "profileLRightWallEdge", "profileLRightGlassCorner"];
+  const iSubIds = ["profileIBottom", "profileILeftWallEdge", "profileIRightWallEdge", "profileIRightGlassCorner"];
 
   function run(sides: RoomSide[], widths: number[]) {
     const result = buildMaterials({
@@ -1132,46 +1140,51 @@ describe("v5 fixture worked example (perRun L and I)", () => {
 
   const closed4 = [partitionSide("s1", "p1"), partitionSide("s2", "p2"), partitionSide("s3", "p3"), partitionSide("s4", "p4")];
   const result4 = run(closed4, [4000, 3000, 4000, 3000]);
-  const sum = (id: string) => result4.rawLines.filter((l) => l.formulaId === id).reduce((a, l) => a + l.requirement, 0);
+  const sumSub = (ids: string[]) => result4.rawLines.filter((l) => ids.includes(l.formulaId)).reduce((a, l) => a + l.requirement, 0);
 
-  test("profileL and profileI are 24.8 m over 4 corner pairs (6.7 + 5.7 + 6.7 + 5.7)", () => {
-    assert.ok(Math.abs(sum("profileL") - 24.8) < 1e-9);
-    assert.ok(Math.abs(sum("profileI") - 24.8) < 1e-9);
-    assert.equal(sum("profileU"), 14);
+  test("total profileL and profileI are 24.8 m over 4 corner pairs (pool 14.0 + perRun 10.8)", () => {
+    // Closed 4-partition all-glass room: each partition contributes profileLBottom=width/1000 (pool)
+    // and profileLRightGlassCorner=2.7 (perRun); wall-edge formulas are 0.
+    // Total = (4+3+4+3) + 4*2.7 = 14.0 + 10.8 = 24.8 m (same aggregate as former perRun single formula).
+    assert.ok(Math.abs(sumSub(lSubIds) - 24.8) < 1e-9, `L req = ${sumSub(lSubIds)}`);
+    assert.ok(Math.abs(sumSub(iSubIds) - 24.8) < 1e-9, `I req = ${sumSub(iSubIds)}`);
+    assert.ok(Math.abs(sumSub(["profileU"]) - 14.0) < 1e-9, `U req = ${sumSub(["profileU"])}`);
   });
 
-  test("lines carry the formula aggregation (profileL/I perRun, profileU pool)", () => {
+  test("corner sub-formulas carry correct aggregation keys (bottom: pool, edges: perRun)", () => {
     const agg = (id: string) => [...new Set(result4.rawLines.filter((l) => l.formulaId === id).map((l) => l.aggregation))];
-    assert.deepEqual(agg("profileL"), ["perRun"]);
-    assert.deepEqual(agg("profileI"), ["perRun"]);
-    assert.deepEqual(agg("profileU"), ["pool"]);
+    assert.deepEqual(agg("profileLBottom"), ["pool"], "profileLBottom must carry aggregation 'pool'");
+    assert.deepEqual(agg("profileLRightGlassCorner"), ["perRun"], "profileLRightGlassCorner must be perRun");
+    assert.deepEqual(agg("profileU"), ["pool"], "profileU must carry aggregation 'pool'");
   });
 
-  test("through resolveAndAggregate: L sticks 10, gasket 77.6 m, white seal 38.8 m", () => {
+  test("through resolveAndAggregate: L sticks 9 (pool 5 + perRun 4), gasket 77.6 m, white seal 38.8 m", () => {
+    // Pool 14.0 m -> ceil(14/3)=5; each perRun 2.7 m -> ceil(2.7/3)=1 x4 = 4; total 9.
     const c = new ProblemCollector();
     const list = resolveAndAggregate(result4.rawLines, inventory, c, new Map(), new Map());
     const by = (code: string) => list.find((l) => l.code === code);
-    assert.equal(by("L-LUF-01")?.quantity, 10);
-    assert.equal(by("I-LUF-01")?.quantity, 10);
-    assert.equal(by("U-LUF-01")?.quantity, 5);
-    assert.ok(Math.abs((by("AGASK-001")?.requirement ?? 0) - 77.6) < 1e-9);
-    assert.ok(Math.abs((by("WSEAL-001")?.requirement ?? 0) - 38.8) < 1e-9);
+    assert.equal(by("L-LUF-01")?.quantity, 9, `L sticks = ${by("L-LUF-01")?.quantity}`);
+    assert.equal(by("I-LUF-01")?.quantity, 9, `I sticks = ${by("I-LUF-01")?.quantity}`);
+    assert.equal(by("U-LUF-01")?.quantity, 5, `U sticks = ${by("U-LUF-01")?.quantity}`);
+    assert.ok(Math.abs((by("AGASK-001")?.requirement ?? 0) - 77.6) < 1e-9, `gasket = ${by("AGASK-001")?.requirement}`);
+    assert.ok(Math.abs((by("WSEAL-001")?.requirement ?? 0) - 38.8) < 1e-9, `seal = ${by("WSEAL-001")?.requirement}`);
   });
 
-  test("3 glass partitions + one wall side give 4 height pairs", () => {
+  test("3 glass partitions + one wall side give same total L requirement: widths + 4 height units", () => {
     const sides = [plainSide("s0"), partitionSide("s1", "p1"), partitionSide("s2", "p2"), partitionSide("s3", "p3")];
     const r = run(sides, [3000, 3000, 3000]);
-    const l = r.rawLines.filter((x) => x.formulaId === "profileL").reduce((a, x) => a + x.requirement, 0);
+    const l = r.rawLines.filter((x) => lSubIds.includes(x.formulaId)).reduce((a, x) => a + x.requirement, 0);
     const widths = 9.0;
-    assert.ok(Math.abs(l - (widths + 4 * 2.7)) < 1e-9, `profileL ${l}`);
+    // 4 corner-edge perRun lines (leftEdge p1, rightEdge p3, rightCorner p1, rightCorner p2) each = 2.7 m
+    assert.ok(Math.abs(l - (widths + 4 * 2.7)) < 1e-9, `profileL total ${l}`);
   });
 });
 
-// ─── Hotfix: v6 fixture (bottom pool + perRun corner edges) ──────────────────
+// ─── Stage 40 Batch 2: v6 fixture (doorCloser, framedDoorSeal, doorGlass, Glazed-17) ─────────────
 
 import cloisonsV6 from "./fixtures/cloisons_formula_set.v6.json";
 
-describe("v6 fixture: vertical only L and I per corner edge (hotfix-2026-12-03)", () => {
+describe("v6 fixture (Stage 40: doorCloser, framedDoorSeal, doorGlass, Glazed-17)", () => {
   const body = cloisonsV6 as unknown as FormulaSetBody;
   const snapBoth = makeSnapshot([{ id: "ct-glass", code: "GLASS" }, { id: "ct-door", code: "DOOR" }]);
 
@@ -1203,16 +1216,20 @@ describe("v6 fixture: vertical only L and I per corner edge (hotfix-2026-12-03)"
     });
   }
 
-  // AC1: v6 has 32 formulas; profileL/I absent; 8 replacement ids present; pooling flags correct.
-  test("AC1: v6 has 32 formulas; profileL and profileI are absent; the 8 replacement ids are present", () => {
+  // AC1: v6 has 35 formulas; profileL/I absent; 8 replacement ids present; doorCloser/framedDoorSeal/doorGlass added.
+  test("AC1: v6 has 35 formulas; profileL and profileI absent; corner sub-formulas and new door formulas present", () => {
     const ids = (cloisonsV6 as { formulas: Array<{ id: string }> }).formulas.map((f) => f.id);
-    assert.equal(ids.length, 32, `expected 32, got ${ids.length}`);
+    assert.equal(ids.length, 35, `expected 35, got ${ids.length}`);
     assert.ok(!ids.includes("profileL"), "profileL must be removed in v6");
     assert.ok(!ids.includes("profileI"), "profileI must be removed in v6");
     for (const id of ["profileLBottom", "profileLLeftWallEdge", "profileLRightWallEdge", "profileLRightGlassCorner",
       "profileIBottom", "profileILeftWallEdge", "profileIRightWallEdge", "profileIRightGlassCorner"]) {
       assert.ok(ids.includes(id), `${id} must be present in v6`);
     }
+    // Batch 2: new door formulas
+    assert.ok(ids.includes("doorCloser"), "doorCloser must be present in v6");
+    assert.ok(ids.includes("framedDoorSeal"), "framedDoorSeal must be present in v6");
+    assert.ok(ids.includes("doorGlass"), "doorGlass must be present in v6 (Batch 3 scope)");
   });
 
   test("AC1: profileLBottom and profileIBottom carry no aggregation key (absent means pool)", () => {
@@ -1355,5 +1372,147 @@ describe("v6 fixture: vertical only L and I per corner edge (hotfix-2026-12-03)"
     });
     const lParamProblems = r.collector.report().problems.filter((p) => p.locus?.fieldKey === "l_profile" && p.kind === "MISSING_PARAM");
     assert.equal(lParamProblems.length, 1, `expected 1 MISSING_PARAM for l_profile, got ${lParamProblems.length}`);
+  });
+
+  // ─── Batch 2 AC1: doorCloser and framedDoorSeal billing (Q-D43) ─────────────
+  // Single door cell, plain-wall room. The hardcoded codes DOOR-CLOSER and FRAMED-DOOR-SEAL
+  // are not in inventory (throwaway config); rawLines are checked pre-resolve.
+
+  function makeDoorCell(dCfg: Record<string, unknown>) {
+    const doorDesign: unknown = {
+      schemaVersion: 2,
+      sections: [{ widthMm: 1200, cells: [{ heightMm: 2700, selectionId: "sel-door" }] }],
+    };
+    return buildMaterials({
+      formulaSetBody: body,
+      snapshot: snapBoth,
+      floors: [{ id: "f1", label: "Floor 1", rooms: [{ id: "r1", label: "Room 1", isClosed: true,
+        sides: [plainSide("s0"), partitionSide("s1", "p1"), plainSide("s2")],
+        partitions: [{ id: "p1", label: "Wall 1", widthMm: 1200, heightMm: 2700, design: doorDesign }],
+      }] }],
+      selections: [{ id: "sel-door", componentTypeId: "ct-door", config: dCfg }],
+    });
+  }
+
+  test("Batch 2 AC1: single leaf (hasLeaf=Yes, isDoubleLeaf=No) bills doorCloser=1 and framedDoorSeal=1", () => {
+    const dCfg = doorConfig({
+      isDoubleLeaf: "No", handleCode: "", floorMachineCode: "", patchFittingCode: "",
+      dropSealCode: "", cornerConnBigLeafCode: "", cornerConnSmallLeafCode: "",
+    });
+    const result = makeDoorCell(dCfg);
+    const closer = result.rawLines.filter((l) => l.formulaId === "doorCloser");
+    const seal = result.rawLines.filter((l) => l.formulaId === "framedDoorSeal");
+    assert.equal(closer.length, 1, "doorCloser: expected 1 raw line for single leaf");
+    assert.equal(closer[0].requirement, 1, "doorCloser: requirement must be 1 for single leaf");
+    assert.equal(closer[0].code, "DOOR-CLOSER", "doorCloser: code must be DOOR-CLOSER");
+    assert.equal(seal.length, 1, "framedDoorSeal: expected 1 raw line for single leaf");
+    assert.equal(seal[0].requirement, 1, "framedDoorSeal: requirement must be 1 for single leaf");
+    assert.equal(seal[0].code, "FRAMED-DOOR-SEAL", "framedDoorSeal: code must be FRAMED-DOOR-SEAL");
+    // dropSeal must NOT fire when hasLeaf=Yes
+    const drop = result.rawLines.filter((l) => l.formulaId === "dropSeal");
+    assert.equal(drop.length, 0, "dropSeal must not fire when hasLeaf=Yes");
+  });
+
+  test("Batch 2 AC1: double leaf (hasLeaf=Yes, isDoubleLeaf=Yes) bills doorCloser=2 and framedDoorSeal=2", () => {
+    const dCfg = doorConfig({
+      isDoubleLeaf: "Yes", handleCode: "", floorMachineCode: "", patchFittingCode: "",
+      dropSealCode: "", cornerConnBigLeafCode: "", cornerConnSmallLeafCode: "",
+    });
+    const result = makeDoorCell(dCfg);
+    const closer = result.rawLines.filter((l) => l.formulaId === "doorCloser");
+    const seal = result.rawLines.filter((l) => l.formulaId === "framedDoorSeal");
+    assert.equal(closer.length, 1, "doorCloser: expected 1 raw line for double leaf");
+    assert.equal(closer[0].requirement, 2, "doorCloser: requirement must be 2 for double leaf");
+    assert.equal(seal.length, 1, "framedDoorSeal: expected 1 raw line for double leaf");
+    assert.equal(seal[0].requirement, 2, "framedDoorSeal: requirement must be 2 for double leaf");
+  });
+
+  test("Batch 2 AC1: hasLeaf=No bills neither doorCloser nor framedDoorSeal; dropSeal fires", () => {
+    const dCfg = doorConfig({
+      hasLeaf: "No", isDoubleLeaf: "No", handleCode: "", floorMachineCode: "", patchFittingCode: "",
+      dropSealCode: "DROPSEAL-001", cornerConnBigLeafCode: "", cornerConnSmallLeafCode: "",
+    });
+    const result = makeDoorCell(dCfg);
+    const closer = result.rawLines.filter((l) => l.formulaId === "doorCloser");
+    const seal = result.rawLines.filter((l) => l.formulaId === "framedDoorSeal");
+    const drop = result.rawLines.filter((l) => l.formulaId === "dropSeal");
+    assert.equal(closer.length, 0, "doorCloser must not fire when hasLeaf=No");
+    assert.equal(seal.length, 0, "framedDoorSeal must not fire when hasLeaf=No");
+    assert.equal(drop.length, 1, "dropSeal must fire when hasLeaf=No");
+    assert.equal(drop[0].requirement, 1, "dropSeal: requirement must be 1 for single (isDoubleLeaf=No)");
+    assert.equal(drop[0].code, "DROPSEAL-001", "dropSeal: code must come from param.dropSealCode");
+  });
+
+  // ─── Batch 2 AC2: Glazed-17 glass type (Q-D44) ───────────────────────────────
+  // Glazed-17 uses GLAZE-17-* profile codes and BK-ACOUSTIC-SEAL instead of the white seal.
+  // No formula change is needed: the existing GLASS formulas use {param.u_profile} etc.
+  // Proof: running with Glazed-17 codes in the config produces the same quantities as ID1,
+  // just on different inventory codes.
+
+  test("Batch 2 AC2: Glazed-17 config resolves profiles to GLAZE-17-* and seal to BK-ACOUSTIC-SEAL", () => {
+    const id1Cfg = glassConfig({ woodWedgeCode: "", lConnectorCode: "", degreeConnectorCode: "", doorConnectorCode: "", straightConnectorCode: "" });
+    const glazed17Cfg = glassConfig({
+      u_profile: "GLAZE-17-U-PROFILE", l_profile: "GLAZE-17-L-PROFILE", i_profile: "GLAZE-17-I-PROFILE",
+      whiteSealCode: "BK-ACOUSTIC-SEAL",
+      woodWedgeCode: "", lConnectorCode: "", degreeConnectorCode: "", doorConnectorCode: "", straightConnectorCode: "",
+    });
+    const sides = [plainSide("s0"), partitionSide("s1", "p1"), plainSide("s2")];
+    const partitionConfig = { id: "p1", label: "Wall 1", widthMm: 4000, heightMm: 2700, design: glassDesign(4000, 2700) };
+
+    function runGlass(glassCfg: Record<string, unknown>) {
+      return buildMaterials({
+        formulaSetBody: body, snapshot: snapBoth,
+        floors: [{ id: "f1", label: "Floor 1", rooms: [{ id: "r1", label: "Room 1", isClosed: true, sides, partitions: [partitionConfig] }] }],
+        selections: [{ id: "sel-glass", componentTypeId: "ct-glass", config: glassCfg }],
+      });
+    }
+
+    const id1Result = runGlass(id1Cfg);
+    const g17Result = runGlass(glazed17Cfg);
+
+    // Verify that Glazed-17 raw lines use the new codes but have the same requirement values
+    const reqById = (result: ReturnType<typeof runGlass>, fId: string) =>
+      result.rawLines.filter((l) => l.formulaId === fId).reduce((a, l) => a + l.requirement, 0);
+
+    // Check the acoustic seal / white seal line requirement is identical
+    const id1SealReq = reqById(id1Result, "whiteSeal");
+    const g17SealReq = reqById(g17Result, "whiteSeal");
+    assert.ok(Math.abs(id1SealReq - g17SealReq) < 1e-9, `Seal requirement must match: ID1=${id1SealReq} Glazed-17=${g17SealReq}`);
+    assert.ok(g17SealReq > 0, "white-seal formula must fire");
+
+    // Glazed-17 seal raw line uses BK-ACOUSTIC-SEAL code (not WSEAL-001)
+    const g17SealLine = g17Result.rawLines.find((l) => l.formulaId === "whiteSeal");
+    assert.equal(g17SealLine?.code, "BK-ACOUSTIC-SEAL", "whiteSeal formula must use BK-ACOUSTIC-SEAL for Glazed-17 config");
+
+    // Glazed-17 profile raw lines use GLAZE-17-* codes
+    const g17ProfileU = g17Result.rawLines.find((l) => l.formulaId === "profileU");
+    assert.equal(g17ProfileU?.code, "GLAZE-17-U-PROFILE", "profileU must use GLAZE-17-U-PROFILE for Glazed-17 config");
+
+    // Verify via resolveAndAggregate: Glazed-17 inventory yields the same resolved quantity as ID1
+    const invSeal = (perUnitQuantity: number, soldInWholePacks: boolean): InventoryRow => ({
+      name: "Seal", measurementUnit: "metres", perUnitQuantity, active: true, componentTypeId: null, soldInWholePacks,
+    });
+    const invProfile = (perUnitQuantity: number): InventoryRow => ({
+      name: "Profile", measurementUnit: "metres", perUnitQuantity, active: true, componentTypeId: null, soldInWholePacks: true,
+    });
+    const id1Inventory = new Map<string, InventoryRow>([
+      ["U-LUF-01", invProfile(3)], ["I-LUF-01", invProfile(3)], ["L-LUF-01", invProfile(3)],
+      ["AGASK-001", invSeal(1, true)], ["WSEAL-001", invSeal(1, false)],
+    ]);
+    const g17Inventory = new Map<string, InventoryRow>([
+      ["GLAZE-17-U-PROFILE", invProfile(3)], ["GLAZE-17-I-PROFILE", invProfile(3)], ["GLAZE-17-L-PROFILE", invProfile(3)],
+      ["AGASK-001", invSeal(1, true)], ["BK-ACOUSTIC-SEAL", invSeal(1, false)],
+    ]);
+    const c1 = new ProblemCollector(); const c2 = new ProblemCollector();
+    const id1List = resolveAndAggregate(id1Result.rawLines, id1Inventory, c1, new Map(), new Map());
+    const g17List = resolveAndAggregate(g17Result.rawLines, g17Inventory, c2, new Map(), new Map());
+    // No problems for either
+    assert.equal(c1.report().problems.length, 0, `ID1 must have no problems, got: ${c1.report().problems.map((p) => p.kind).join(", ")}`);
+    assert.equal(c2.report().problems.length, 0, `Glazed-17 must have no problems, got: ${c2.report().problems.map((p) => p.kind).join(", ")}`);
+    // Seal quantity: exact (soldInWholePacks=false), must be equal
+    const id1SealQty = id1List.find((l) => l.code === "WSEAL-001")?.quantity ?? 0;
+    const g17SealQty = g17List.find((l) => l.code === "BK-ACOUSTIC-SEAL")?.quantity ?? 0;
+    assert.ok(Math.abs(id1SealQty - g17SealQty) < 1e-9, `Seal quantity must match: ID1=${id1SealQty} Glazed-17=${g17SealQty}`);
+    assert.ok(g17SealQty > 0, "BK-ACOUSTIC-SEAL quantity must be positive");
   });
 });
