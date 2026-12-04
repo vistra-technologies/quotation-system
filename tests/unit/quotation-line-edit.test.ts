@@ -83,6 +83,16 @@ test("linePriceProblem: invalid text, out of range, fits; separators are accepte
   assert.equal(linePriceProblem(line, "2,651").problem, "range");
 });
 
+test("linePriceProblem: a blank draft is no problem (hint shown) with null cents; 0 on a no-range line is a range problem", () => {
+  const noRange = { ...L("X", 1), defaultPrice: null, minPrice: null, allowAbove: null, unitPrice: null, amount: null } as EditableLine;
+  assert.deepEqual(linePriceProblem(noRange, ""), { problem: null, cents: null });
+  assert.deepEqual(linePriceProblem(noRange, "  "), { problem: null, cents: null });
+  assert.equal(linePriceProblem(noRange, "0").problem, "range");
+  assert.equal(linePriceProblem(noRange, "0").cents, 0);
+  assert.equal(linePriceProblem(noRange, "abc").problem, "invalid");
+  assert.equal(linePriceProblem(noRange, "0.01").problem, null);
+});
+
 test("checkLinePrice with null range (Q-D49): accepts any value > 0, refuses 0 or negative", () => {
   const noDefault: QuotationLine = {
     code: "X", name: "X name", slot: "GLASS", unit: "pieces", perUnitQuantity: 1, quantity: 1,

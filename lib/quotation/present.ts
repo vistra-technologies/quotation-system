@@ -240,9 +240,11 @@ export function isEditedLine(line: QuotationLineView): boolean {
 /**
  * The typed popover price (separators allowed) against the line's stored range, mirroring the server check:
  * `invalid` (not an amount with at most 2 dp), `range` (outside the stored range), or null when it fits.
- * `cents` is the parsed value when valid. The API stays the authority.
+ * `cents` is the parsed value when valid. A blank draft is not a problem (the popover shows its hint) but has
+ * `cents` null, so callers keep Save disabled. The API stays the authority.
  */
 export function linePriceProblem(line: EditableLine, draft: string): { problem: "invalid" | "range" | null; cents: number | null } {
+  if (draft.trim() === "") return { problem: null, cents: null };
   const cents = pm(draft);
   if (cents === null) return { problem: "invalid", cents: null };
   return { problem: checkLinePrice(line, cents) === null ? null : "range", cents };

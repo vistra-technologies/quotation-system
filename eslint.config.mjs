@@ -14,6 +14,9 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Vercel CLI build output (generated; not source)
     ".vercel/**",
+    // Sibling git worktrees and agent scratch (not this checkout's source)
+    ".worktrees/**",
+    ".engineering/**",
     // Playwright test artifacts (generated; not source)
     "playwright-report/**",
     "test-results/**",

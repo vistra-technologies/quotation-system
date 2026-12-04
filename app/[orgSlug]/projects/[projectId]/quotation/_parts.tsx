@@ -428,7 +428,7 @@ function LinePopover({ line, currency, edit }: { line: EditableLine; currency: s
           onChange={(e) => edit.onDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") edit.onCancel();
-            if (e.key === "Enter" && !check.problem && !unchanged && !edit.busy) edit.onSave();
+            if (e.key === "Enter" && !check.problem && check.cents !== null && !unchanged && !edit.busy) edit.onSave();
           }}
           className={`${C.input} h-8 rounded-r-none px-2 text-right text-[13px] tabular-nums ${shownError ? C.inErr : C.inOk}`}
         />
@@ -470,7 +470,7 @@ function LinePopover({ line, currency, edit }: { line: EditableLine; currency: s
         <button
           type="button"
           data-testid="quotation-line-save"
-          disabled={!!check.problem || unchanged || edit.busy}
+          disabled={!!check.problem || check.cents === null || unchanged || edit.busy}
           onClick={edit.onSave}
           className="inline-flex h-8 items-center rounded-sm border border-primary-dark bg-primary px-3 text-xs font-bold text-white hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50"
         >
