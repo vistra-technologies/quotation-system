@@ -282,6 +282,11 @@ test("J6: formula set author → assign → new version → assign → what pinn
         const { problems: p5Problems } = await refused(submitResp5);
         expect(p5Problems.some((p) => p.kind === "UNRESOLVED_CODE" && p.code === "DOOR-CLOSER"), "DOOR-CLOSER must give UNRESOLVED_CODE").toBe(true);
         expect(p5Problems.some((p) => p.kind === "UNRESOLVED_CODE" && p.code === "FRAMED-DOOR-SEAL"), "FRAMED-DOOR-SEAL must give UNRESOLVED_CODE").toBe(true);
+        // Batch 3 AC1 (j6): doorGlass formula fires for the door cell; no DOOR-typed m² item with
+        // Matches rows exists in this throwaway org, so it gives UNRESOLVED_MATCH.
+        // (Even if such an item existed, the DOOR type here has no doorThickness field in its schema,
+        // so fieldTypes.get("doorThickness") === undefined and no match would be found either way.)
+        expect(p5Problems.some((p) => p.kind === "UNRESOLVED_MATCH" && p.locus?.formulaId === "doorGlass"), "doorGlass must give UNRESOLVED_MATCH").toBe(true);
       },
       globalStateFailuresFile(run.storageDir),
     );

@@ -1449,6 +1449,120 @@ describe("v6 fixture (Stage 40: doorCloser, framedDoorSeal, doorGlass, Glazed-17
   // Proof: running with Glazed-17 codes in the config produces the same quantities as ID1,
   // just on different inventory codes.
 
+  // ─── Batch 3 AC1: doorGlass materialMatch (Q-D42) ───────────────────────────
+  // doorGlass is a DOOR-slot CELL-grain materialMatch formula. It fires for every door cell and
+  // tries to match a DOOR-typed inventory item whose Matches rows equal the selection's visible
+  // values. The snapshot must carry a doorThickness field on the DOOR type for the matching to
+  // work; without it fieldTypes.get("doorThickness") is undefined and no item matches.
+  //
+  // Proof: no GLASS-only assumption exists in emitMatchLines or matchItems. The typeId used in
+  // the match query is sel.componentTypeId (the DOOR selection's type), so only DOOR-typed items
+  // are ever candidates. glassPane (GLASS slot) is unaffected.
+
+  describe("Batch 3 AC1: doorGlass materialMatch (Q-D42)", () => {
+    // Minimal formula set: just the doorGlass formula. No conditions; always fires for a DOOR cell.
+    const DOOR_GLASS_FS: FormulaSetBody = {
+      schemaVersion: 2,
+      slots: { DOOR: { role: "door", requiredParams: [{ key: "doorThickness" }] } },
+      formulas: [{
+        id: "doorGlass",
+        slot: "DOOR",
+        grain: "CELL",
+        unit: "m²",
+        quantity: "cell.widthMm * cell.heightMm / 1000000",
+        materialMatch: { itemType: "DOOR" },
+      }],
+    };
+
+    // Snapshot with doorThickness as a free-text field on the DOOR type.
+    // Required: without it, fieldTypes.get("doorThickness") === undefined and no item matches.
+    const doorGlassSnap = snapshotWith("ct-door", "DOOR", [
+      { key: "doorThickness", label: "Door Thickness", type: "field", required: true, basic: true },
+    ]);
+
+    // A DOOR-typed m² inventory item with a doorThickness Matches row.
+    function doorGlassCandidate(thickness: string, code?: string): import("../../lib/materials/match").MatchCandidate {
+      return {
+        code: code ?? `DOOR-GLASS-${thickness}`,
+        componentTypeId: "ct-door",
+        measurementUnit: "m²",
+        active: true,
+        rows: { doorThickness: thickness },
+      };
+    }
+
+    // Single door cell: 1300 mm wide, 4000 mm tall. Area = 1300*4000/1000000 = 5.2 m².
+    function runDoorGlass(
+      doorThicknessValue: string | number,
+      candidates: import("../../lib/materials/match").MatchCandidate[],
+    ) {
+      const doorDesign: unknown = {
+        schemaVersion: 2,
+        sections: [{ widthMm: 1300, cells: [{ heightMm: 4000, selectionId: "sel-door" }] }],
+      };
+      return buildMaterials({
+        formulaSetBody: DOOR_GLASS_FS,
+        snapshot: doorGlassSnap,
+        floors: [{
+          id: "f1", label: "Floor 1",
+          rooms: [{ id: "r1", label: "Room 1", isClosed: true,
+            sides: [plainSide("s0"), partitionSide("s1", "p1"), plainSide("s2")],
+            partitions: [{ id: "p1", label: "Wall 1", widthMm: 1300, heightMm: 4000, design: doorDesign }],
+          }],
+        }],
+        selections: [{ id: "sel-door", componentTypeId: "ct-door", config: { doorThickness: doorThicknessValue } }],
+        inventory: candidates,
+      });
+    }
+
+    test("AC1a: doorThickness 10 matches DOOR item with doorThickness '10'; bills cell area in m²", () => {
+      const r = runDoorGlass("10", [doorGlassCandidate("10")]);
+      const lines = r.rawLines.filter((l) => l.formulaId === "doorGlass");
+      assert.equal(lines.length, 1, "must produce exactly 1 doorGlass line");
+      assert.equal(lines[0].code, "DOOR-GLASS-10", "code must be the matched item code");
+      assert.equal(lines[0].unit, "m²", "unit must be m²");
+      assert.ok(Math.abs(lines[0].requirement - 5.2) < 1e-9, `requirement must be 5.2 m², got ${lines[0].requirement}`);
+      assert.equal(lines[0].slot, "DOOR", "slot must be DOOR (not GLASS)");
+      assert.equal(lines[0].viaMatch, true, "viaMatch must be true");
+      assert.equal(r.collector.hasAny(), false, "no problems expected");
+    });
+
+    test("AC1b: doorThickness 12 with no matching item gives UNRESOLVED_MATCH for doorGlass", () => {
+      // Only an item for thickness "10" exists; selection has "12".
+      const r = runDoorGlass("12", [doorGlassCandidate("10")]);
+      const lines = r.rawLines.filter((l) => l.formulaId === "doorGlass");
+      assert.equal(lines.length, 0, "must produce no doorGlass line when no match");
+      const problems = r.collector.report().problems;
+      const unresolved = problems.filter((p) => p.kind === "UNRESOLVED_MATCH" && p.locus?.formulaId === "doorGlass");
+      assert.equal(unresolved.length, 1, `must have exactly 1 UNRESOLVED_MATCH for doorGlass, got ${problems.map((p) => p.kind).join(",")}`);
+    });
+
+    test("AC1c: canonical number comparison — selection doorThickness '10.0' matches item '10'", () => {
+      // canonicalMatchValue("10.0", "field") = "10" === stored "10" (canonical form enforced on save).
+      const r = runDoorGlass("10.0", [doorGlassCandidate("10")]);
+      const lines = r.rawLines.filter((l) => l.formulaId === "doorGlass");
+      assert.equal(lines.length, 1, "canonical '10.0' must match item with doorThickness '10'");
+      assert.equal(r.collector.hasAny(), false, "no problems expected");
+    });
+
+    test("AC1d: GLASS-typed item with doorThickness Matches does NOT match the DOOR formula (no cross-type)", () => {
+      // A GLASS-typed item (componentTypeId ct-glass, not ct-door) is never a candidate for a DOOR formula.
+      const glassCrossItem: import("../../lib/materials/match").MatchCandidate = {
+        code: "GLASS-DOOR-WRONG",
+        componentTypeId: "ct-glass",
+        measurementUnit: "m²",
+        active: true,
+        rows: { doorThickness: "10" },
+      };
+      const r = runDoorGlass("10", [glassCrossItem]);
+      const lines = r.rawLines.filter((l) => l.formulaId === "doorGlass");
+      assert.equal(lines.length, 0, "GLASS-typed item must never match the DOOR doorGlass formula");
+      // Should give UNRESOLVED_MATCH (no active DOOR-typed match) not INACTIVE_ITEM
+      const problems = r.collector.report().problems;
+      assert.ok(problems.some((p) => p.kind === "UNRESOLVED_MATCH"), "must give UNRESOLVED_MATCH, not INACTIVE_ITEM");
+    });
+  });
+
   test("Batch 2 AC2: Glazed-17 config resolves profiles to GLAZE-17-* and seal to BK-ACOUSTIC-SEAL", () => {
     const id1Cfg = glassConfig({ woodWedgeCode: "", lConnectorCode: "", degreeConnectorCode: "", doorConnectorCode: "", straightConnectorCode: "" });
     const glazed17Cfg = glassConfig({
