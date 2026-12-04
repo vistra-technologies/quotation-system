@@ -66,7 +66,9 @@ export const ALLOWED: { why: string; match: (problem: string) => boolean }[] = [
       if (!f || f.error !== "net::ERR_ABORTED") return false;
       const u = new URL(f.url);
       if (u.protocol === "https:" && u.hostname === "vercel.live") return true;
-      if (!onSuiteHost(f.url) && !(onThrowawayOrgHost(f.url) && u.pathname.startsWith("/.well-known/vercel/"))) return false;
+      // Stage 40 test fix: the run's own throwaway org B host gets the same OPTIONS/HEAD probe as the Test Org host (a test
+      // that navigates twice on org B, the Stage 40 B3b deep links, cancels the toolbar's probe: fetch/OPTIONS ERR_ABORTED).
+      if (!onSuiteHost(f.url) && !onThrowawayOrgHost(f.url)) return false;
       if (u.pathname.startsWith("/.well-known/vercel/")) return true;
       return (f.kind === "fetch/OPTIONS" || f.kind === "fetch/HEAD") && !u.pathname.startsWith("/api/");
     },

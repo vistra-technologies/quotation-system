@@ -212,7 +212,8 @@ test("J13b: Other items -> Create (unpriced lines) -> price the custom line -> i
     const [download] = await Promise.all([page.waitForEvent("download"), exportBtn.click()]);
     const text = fs.readFileSync((await download.path())!).toString("latin1");
     expect(text.includes("FlateDecode"), "uncompressed PDF").toBe(false);
-    for (const token of [`${run.prefix}Sticker`, inv.code, "Other"]) expect(text.includes(token), `PDF has ${token}`).toBe(true);
+    // pdf.ts prints a section heading upper-cased (sec.title.toUpperCase()), so the Other section reads "OTHER"
+    for (const token of [`${run.prefix}Sticker`, inv.code, "OTHER"]) expect(text.includes(token), `PDF has ${token}`).toBe(true);
     expect(await settledProblems(o)).toEqual([]);
   });
 });

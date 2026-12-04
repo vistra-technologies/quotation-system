@@ -2376,8 +2376,8 @@ test.describe("Stage 37 B3: Inventory list and drawer, throwaway org B", () => {
         await expect(page.getByRole("button", { name: /^Unpriced/ })).toHaveAttribute("aria-pressed", "true");
         await expect(page.getByRole("tab", { name: new RegExp(`^${type.name}`) })).toHaveAttribute("aria-selected", "true");
         await expect(rowId(i1)).toHaveCount(0); // priced in cur
-        await expect(rowId(i2)).toHaveCount(1);
-        await expect(rowId(i3)).toHaveCount(1);
+        await expect(rowId(i2)).toHaveCount(1); // priced only in the other currency
+        await expect(rowId(i3)).toHaveCount(0); // priced in cur earlier in this test (Add price)
 
         // ?price=something (unknown value) is ignored: chip stays off
         await page.goto(orgUrl(run.orgB.slug, "/admin/inventory?price=something"));
@@ -2635,12 +2635,16 @@ test.describe("Stage 40 B5: Summary Other section", () => {
       const { page } = o;
       await page.goto(orgTarget(run, `/projects/${w.projectId}/summary`));
       // empty: only the foot row's menu button, no Other header
-      const addMenu = page.getByTestId("other-add-menu");
+      const addMenu = page.locator('[data-testid="other-add-menu"]').filter({ visible: true });
       await expect(addMenu).toBeVisible();
-      await expect(page.getByTestId("other-section")).toHaveCount(0);
+      await expect(page.locator('[data-testid="other-section"]').filter({ visible: true })).toHaveCount(0);
       await expect.poll(() => isHydrated(addMenu)).toBe(true);
 
       // Custom item: Add disabled until valid; messages per M5
+      // ContextMenu closes on any scroll (components/context-menu.tsx): scroll the foot button into view first, or the
+      // click's own scroll-into-view event dismisses the menu the moment it opens (the Summary table is long).
+      await addMenu.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
       await addMenu.click();
       await page.getByRole("menuitem", { name: "Custom item" }).click();
       const drawer = page.getByRole("dialog", { name: "Add custom item" });
@@ -2659,15 +2663,18 @@ test.describe("Stage 40 B5: Summary Other section", () => {
         add.click(),
       ]);
       expect(put1.status(), await put1.text()).toBe(200);
-      const section = page.getByTestId("other-section");
+      const section = page.locator('[data-testid="other-section"]').filter({ visible: true });
       await expect(section).toBeVisible();
       await expect(section.getByTestId("other-row")).toHaveCount(1);
       await expect(section.getByTestId("other-row")).toContainText("Custom");
       await expect(section.getByTestId("other-row")).toContainText("38.5 m");
 
       // Inventory item through the picker; the added code reads "In Other" next time
-      await page.getByTestId("other-edit").click();
-      await page.getByTestId("other-add-item").click();
+      await page.locator('[data-testid="other-edit"]').filter({ visible: true }).click();
+      const addItem = page.locator('[data-testid="other-add-item"]').filter({ visible: true });
+      await addItem.scrollIntoViewIfNeeded(); // see above: the menu closes on scroll
+      await page.waitForTimeout(300);
+      await addItem.click();
       await page.getByRole("menuitem", { name: "Inventory item" }).click();
       const picker = page.getByRole("dialog", { name: "Add Inventory item" });
       await picker.getByTestId("other-picker-search").fill(item.code);
@@ -2696,8 +2703,8 @@ test.describe("Stage 40 B5: Summary Other section", () => {
         if (i === 0) await expect(section.getByTestId("other-row")).toHaveCount(1);
       }
       await expect(section.getByText("No other items")).toBeVisible();
-      await page.getByTestId("other-done").click();
-      await expect(page.getByTestId("other-section")).toHaveCount(0);
+      await page.locator('[data-testid="other-done"]').filter({ visible: true }).click();
+      await expect(page.locator('[data-testid="other-section"]').filter({ visible: true })).toHaveCount(0);
       expect(await settledProblems(o)).toEqual([]);
     });
 
@@ -2709,9 +2716,9 @@ test.describe("Stage 40 B5: Summary Other section", () => {
       await rgrSetProjectStatus(w2.projectId, "SUBMITTED");
       await withPage({ browser, run }, "admin", undefined, async (o) => {
         await o.page.goto(orgTarget(run, `/projects/${w2.projectId}/summary`));
-        await expect(o.page.getByTestId("other-section")).toBeVisible();
-        await expect(o.page.getByTestId("other-edit")).toHaveCount(0);
-        await expect(o.page.getByTestId("other-add-menu")).toHaveCount(0);
+        await expect(o.page.locator('[data-testid="other-section"]').filter({ visible: true })).toBeVisible();
+        await expect(o.page.locator('[data-testid="other-edit"]').filter({ visible: true })).toHaveCount(0);
+        await expect(o.page.locator('[data-testid="other-add-menu"]').filter({ visible: true })).toHaveCount(0);
       });
     } finally {
       await rgrSetProjectStatus(w2.projectId, "DRAFT");
@@ -2750,7 +2757,7 @@ test.describe("Stage 40 B5: Summary items-changed notice", () => {
     await withPage({ browser, run }, "architect", undefined, async (o) => {
       await o.page.goto(orgTarget(run, `/projects/${projectId}/summary`));
       await expect(o.page.getByRole("button", { name: /^Recompute$/ })).toBeVisible();
-      await expect(o.page.getByTestId("other-section")).toBeVisible(); // the Other rows still show (read and edit are not QUOTE gated)
+      await expect(o.page.locator('[data-testid="other-section"]').filter({ visible: true })).toBeVisible(); // the Other rows still show (read and edit are not QUOTE gated)
       await expect(o.page.getByTestId("items-changed-notice")).toHaveCount(0);
     });
   });

@@ -73,6 +73,10 @@ test("collector allow-list: only browser-aborted RSC, superseded navigations and
   assert.ok(ok("request failed [fetch/OPTIONS] https://test.easeetool.com/controls/orgs net::ERR_ABORTED"));
   assert.ok(!ok("request failed [fetch/OPTIONS] https://other-org.test.easeetool.com/dashboard net::ERR_ABORTED"));
   assert.ok(!ok("request failed [fetch/OPTIONS] https://evil.example/dashboard net::ERR_ABORTED"));
+  // the run's own throwaway org B host (Stage 40 test fix): toolbar probes allowed, API paths and another run-like host not
+  assert.ok(ok("request failed [fetch/OPTIONS] https://rgr-mx9h26m9-b.test.easeetool.com/dashboard net::ERR_ABORTED"));
+  assert.ok(!ok("request failed [fetch/OPTIONS] https://rgr-mx9h26m9-b.test.easeetool.com/api/v1/orgs/x/me net::ERR_ABORTED"));
+  assert.ok(!ok("request failed [fetch/OPTIONS] https://rgr-mx9h26m9-c.test.easeetool.com/dashboard net::ERR_ABORTED"));
   assert.ok(!ok("request failed [fetch] https://evil.example/.well-known/vercel/jwe net::ERR_ABORTED"));
 }));
 
