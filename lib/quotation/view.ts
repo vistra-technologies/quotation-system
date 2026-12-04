@@ -9,7 +9,7 @@
  */
 import { centsToFixed, decimalToCents, toFixed2 } from "@/lib/money";
 import { anyLineEdited } from "./lines";
-import { deriveStatus, formatQuotationNumber, isDesignChanged } from "./meta";
+import { deriveStatus, formatQuotationNumber, isDesignChanged, isItemsChanged } from "./meta";
 import { computeTotals, type Totals } from "./totals";
 import type { DiscountType, ExtraChargeRow, QuotationLine, QuotationStatus } from "./types";
 
@@ -76,6 +76,8 @@ export interface ViewContext {
    * never receives the org's price floor. `anyLineEdited` stays (the Reset button state).
    */
   showRange: boolean;
+  /** `Project.extraItemsUpdatedAt` — for the `itemsChanged` flag (S40-D8). */
+  extraItemsUpdatedAt?: Date | null;
 }
 
 /** A line as the API returns it: the range fields are present for staff only. */
@@ -116,6 +118,8 @@ export interface QuotationView {
   totals: ViewTotals & { incomplete: boolean; unpricedCount: number };
   anyLineEdited: boolean;
   designChanged: boolean;
+  /** True when Project.extraItemsUpdatedAt is after quantitiesAt (S40-D8). */
+  itemsChanged: boolean;
   /** The quoting user's full name (M-1: "Prepared by"); null when the user was removed. */
   createdByName: string | null;
   pricedAt: Date;
@@ -164,6 +168,7 @@ export function serializeQuotation(row: QuotationRow, ctx: ViewContext): Quotati
     totals: totalsView(t),
     anyLineEdited: anyLineEdited(lines),
     designChanged: isDesignChanged(ctx.calcComputedAt, row.quantitiesAt),
+    itemsChanged: isItemsChanged(ctx.extraItemsUpdatedAt ?? null, row.quantitiesAt),
     createdByName: ctx.createdByName ?? null,
     pricedAt: row.pricedAt,
     quantitiesAt: row.quantitiesAt,

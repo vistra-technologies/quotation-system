@@ -76,7 +76,8 @@ function withUnitPrice(line: QuotationLine, unitCents: number): QuotationLine {
 
 /** One line's unit price set (range-checked against its stored copy), its amount recomputed; other lines untouched. */
 export function editLinePrice(lines: ReadonlyArray<QuotationLine>, code: string, unitCents: number): LineEditResult {
-  const i = lines.findIndex((l) => l.code === code);
+  // S40-D6: Other-section lines use `key` (the Summary row id); material lines have key === code.
+  const i = lines.findIndex((l) => (l.key ?? l.code) === code);
   if (i < 0) return { ok: false, reason: "noLine" };
   const error = checkLinePrice(lines[i], unitCents);
   if (error) return { ok: false, reason: "range", error };
@@ -88,7 +89,8 @@ export function editLinePrice(lines: ReadonlyArray<QuotationLine>, code: string,
  * For a null-ranged (no-default) line: returns unitPrice null, amount null (Q-D49 Reset to no price).
  */
 export function resetLinePrice(lines: ReadonlyArray<QuotationLine>, code: string): LineEditResult {
-  const i = lines.findIndex((l) => l.code === code);
+  // S40-D6: Other-section lines use `key` (the Summary row id); material lines have key === code.
+  const i = lines.findIndex((l) => (l.key ?? l.code) === code);
   if (i < 0) return { ok: false, reason: "noLine" };
   const line = lines[i];
   if (line.defaultPrice === null) {

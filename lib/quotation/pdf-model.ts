@@ -35,6 +35,8 @@ export interface QuotationPdfLabels {
   packOf: (size: string, unit: string) => string;
   packs: (count: string) => string;
   linesTotal: string;
+  /** Section heading for Other-section lines (Batch 4). */
+  otherSectionTitle: string;
   /** Used for each extra-cost row label (the label is from the data, not a translation). */
   subtotal: string;
   discount: (percent: string | null) => string;
@@ -96,19 +98,34 @@ export function buildQuotationPdf(q: QuotationDto, ctx: QuotationPdfContext, lab
   if (q.totals.incomplete) throw new Error("Cannot generate PDF while quotation has unpriced lines.");
 
   let n = 0;
-  const sections = sectionsOf(q.lines, ctx.snapshot).map((sec) => ({
+  // Filter out Other-section lines before sectionsOf (they appear in a separate section below)
+  const materialLines = q.lines.filter((l) => l.source !== "OTHER");
+  const otherLines = q.lines.filter((l) => l.source === "OTHER");
+
+  function buildPdfRow(line: (typeof q.lines)[number]): PdfRow {
+    n += 1;
+    const pack = line.perUnitQuantity > 1;
+    const qty = pack ? labels.packs(formatQuantity(line.quantity)) : `${formatQuantity(line.quantity)} ${unitText(line.unit, line.quantity)}`;
+    const packNote = pack ? `, ${labels.packOf(formatQuantity(line.perUnitQuantity), unitText(line.unit, line.perUnitQuantity))}` : "";
+    // FREE lines have code = ""; INVENTORY Other lines show code (same ${line.code}${packNote} formula)
+    return {
+      n, name: clean(line.name), codeLine: clean(`${line.code}${packNote}`), qty: clean(qty),
+      rate: formatMoney(line.unitPrice ?? "0.00"), amount: formatMoney(line.amount ?? "0.00"),
+    };
+  }
+
+  const sections = sectionsOf(materialLines, ctx.snapshot).map((sec) => ({
     title: clean(sec.title),
-    rows: sec.lines.map((line): PdfRow => {
-      n += 1;
-      const pack = line.perUnitQuantity > 1;
-      const qty = pack ? labels.packs(formatQuantity(line.quantity)) : `${formatQuantity(line.quantity)} ${unitText(line.unit, line.quantity)}`;
-      const packNote = pack ? `, ${labels.packOf(formatQuantity(line.perUnitQuantity), unitText(line.unit, line.perUnitQuantity))}` : "";
-      return {
-        n, name: clean(line.name), codeLine: clean(`${line.code}${packNote}`), qty: clean(qty),
-        rate: formatMoney(line.unitPrice ?? "0.00"), amount: formatMoney(line.amount ?? "0.00"),
-      };
-    }),
+    rows: sec.lines.map(buildPdfRow),
   }));
+
+  // Append Other section at the end when there are Other-section lines
+  if (otherLines.length > 0) {
+    sections.push({
+      title: clean(labels.otherSectionTitle),
+      rows: otherLines.map(buildPdfRow),
+    });
+  }
 
   const rowsOf = (pairs: Array<[string, string | null | undefined]>) =>
     pairs.filter(([, v]) => v && v.trim() !== "").map(([key, v]) => ({ key: clean(key), value: clean((v as string).trim()) }));

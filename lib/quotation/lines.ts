@@ -26,7 +26,7 @@ export function isNullPriced(line: Pick<QuotationLine, "unitPrice">): boolean {
   return line.unitPrice === null;
 }
 
-function withPrice(
+export function withPrice(
   src: MaterialLineInput,
   defaultCents: number,
   minCents: number,
@@ -51,7 +51,7 @@ function withPrice(
 }
 
 /** A null-priced line: no Inventory price available for this code (Q-D49). */
-function withNullPrice(src: MaterialLineInput): QuotationLine {
+export function withNullPrice(src: MaterialLineInput): QuotationLine {
   return {
     code: src.code,
     name: src.name,
@@ -172,4 +172,42 @@ export function isLineEdited(line: Pick<QuotationLine, "unitPrice" | "defaultPri
 
 export function anyLineEdited(lines: ReadonlyArray<Pick<QuotationLine, "unitPrice" | "defaultPrice">>): boolean {
   return lines.some(isLineEdited);
+}
+
+/**
+ * Build a single line from a MaterialLineInput and an optional PriceInfo (Stage 40 Batch 4).
+ * Exported for use by lib/extra-items.ts (Other-section lines).
+ * Priced at the current Inventory price, or null-priced when p is undefined.
+ */
+export function buildLine(src: MaterialLineInput, p: PriceInfo | undefined): QuotationLine {
+  return p ? atCurrentPrice(src, p) : withNullPrice(src);
+}
+
+/**
+ * Carry-over logic for one line: matches the "kept line" branch from refreshLines (Stage 40 Batch 4).
+ * Exported for use by lib/extra-items.ts (Other-section Refresh carry-over, S40-D7).
+ *
+ * - kept is undefined (new code): priced at current price or null-priced.
+ * - kept.unitPrice === null + p exists: upgrade to the new price.
+ * - kept.unitPrice === null + no p: stay null-priced (new quantity from src).
+ * - kept has a typed price, no stored range, now has a price: take the new range (S40-D7).
+ * - kept has a typed price, no stored range, still no price: preserve null range, keep price.
+ * - normal kept line: keep price and range, use new quantity.
+ */
+export function carryOverLine(src: MaterialLineInput, kept: QuotationLine | undefined, p: PriceInfo | undefined): QuotationLine {
+  if (!kept) return p ? atCurrentPrice(src, p) : withNullPrice(src);
+  if (kept.unitPrice === null && p) return atCurrentPrice(src, p);
+  if (kept.unitPrice === null) return withNullPrice(src);
+  if (kept.defaultPrice === null && p) return withPrice(src, p.price, p.minPrice, p.allowAbove, lineCents(kept.unitPrice));
+  if (kept.defaultPrice === null) {
+    const updatedAmount = centsToFixed(amountCents(src.quantity, lineCents(kept.unitPrice)));
+    return { ...withNullPrice(src), unitPrice: kept.unitPrice, amount: updatedAmount };
+  }
+  return withPrice(
+    src,
+    lineCents(kept.defaultPrice),
+    kept.minPrice !== null ? lineCents(kept.minPrice) : 0,
+    kept.allowAbove ?? false,
+    lineCents(kept.unitPrice),
+  );
 }

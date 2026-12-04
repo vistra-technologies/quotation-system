@@ -35,3 +35,12 @@ export function deriveStatus(stored: string, validUntil: Date, now: Date): Quota
 export function isDesignChanged(calcComputedAt: Date | null, quantitiesAt: Date): boolean {
   return calcComputedAt === null || calcComputedAt.getTime() > quantitiesAt.getTime();
 }
+
+/**
+ * S40-D8: the Other-section items were updated after the last Refresh (quantitiesAt). Create and Refresh
+ * always clear this flag (quantitiesAt = now). Null means no extra items have been saved yet.
+ */
+export function isItemsChanged(extraItemsUpdatedAt: Date | null, quantitiesAt: Date): boolean {
+  if (!extraItemsUpdatedAt) return false;
+  return extraItemsUpdatedAt.getTime() > quantitiesAt.getTime();
+}
