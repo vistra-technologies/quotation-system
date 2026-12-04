@@ -2275,7 +2275,7 @@ test.describe("Stage 37 B3: Inventory list and drawer, throwaway org B", () => {
         // Priced / Unpriced chips
         const priced = page.getByRole("button", { name: "Priced", exact: true });
         // /^Unpriced/ not exact: when the count pill is showing the button's computed accessible name
-        // becomes "Unpriced N items" (ACCNAME 1.1 step 2F.iii.c) — a prefix match survives the pill (Q-D58).
+        // becomes "Unpriced N items" (ACCNAME 1.1 step 2F.iii.c): a prefix match survives the pill (Q-D58).
         const unpriced = page.getByRole("button", { name: /^Unpriced/ });
 
         // Stage 40 B3b (Q-D58): amber count pill inside the Unpriced chip; count = unpriced items in this tab
@@ -2393,7 +2393,7 @@ test.describe("Stage 37 B3: Inventory list and drawer, throwaway org B", () => {
   // Stage 40 Batch 3b (Q-D59): Inventory sidebar link gated by canManagePricing only. A user with MANAGE_USERS
   // but no MANAGE_PRICING sees the Admin flyout (showAdmin = true) but NOT the Inventory link. Rule 10 compliant:
   // the throwaway role and user live in org B (a throwaway org); the Test Org is not touched.
-  test("Stage 40 B3b: flyout negative — Inventory hidden from MANAGE_USERS-only role (Q-D59)", async ({ browser, run, sa, orgB, ledger, playwright, baseURL }) => {
+  test("Stage 40 B3b: flyout negative, Inventory hidden from MANAGE_USERS-only role (Q-D59)", async ({ browser, run, sa, orgB, ledger, playwright, baseURL }) => {
     test.setTimeout(150_000);
     const SAB = "/api/v1/superadmin";
     const B = (p: string) => orgApi(run.orgB.slug, p);
