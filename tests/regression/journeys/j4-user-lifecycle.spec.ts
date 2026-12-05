@@ -110,7 +110,8 @@ test("J4: user lifecycle — create → sign in → role change → deactivate �
       await ap.getByLabel("Last Name").fill("Journey");
       await ap.getByLabel("Username").fill(username);
       await ap.getByLabel("Initial Password").fill(pw1);
-      const role = ap.locator('label[for="roleId"] ~ div [role=combobox]');
+      // visible copy only: right after goto a streamed hidden Suspense copy can match too (backlog 2026-11-17 j4, 2026-12-02; Stage 41 B0 probe: one visible combobox)
+      const role = ap.locator('label[for="roleId"] ~ div [role=combobox]').filter({ visible: true });
       await expect.poll(() => isHydrated(role)).toBe(true);
       // U3: Distributor is an external role → the company field becomes required; with "None" the form refuses
       await choose(ap, role, "Distributor");
