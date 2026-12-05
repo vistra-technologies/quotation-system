@@ -516,6 +516,25 @@ test.describe("rooms/:id/sides topology", () => {
     expect(b.design!.sections!.reduce((n, s) => n + s.widthMm, 0)).toBe(b.widthMm);
   });
 
+  test("Stage 41 B0: five parallel PARTITION converts in one org all succeed (no P2002 500) and get distinct partition numbers", async ({ as, f, run, url }) => {
+    const p = await f.project();
+    const t = wallAt(as.admin, url);
+    const fl = await t.floor(p.id, nm({ run }, "F"));
+    const rooms: Room[] = [];
+    for (let i = 0; i < 5; i++) rooms.push(await t.room(fl.id, nm({ run }, `R${i}`)));
+    // partitionNumber was MAX+1 across the org with no lock: concurrent converts read the same MAX and one hit the unique index (500).
+    const responses = await Promise.all(
+      rooms.map((room, i) =>
+        as.admin.patch(url(`/rooms/${room.id}/sides`), { data: { sides: [newSide(nm({ run }, `PW${i}`), 2400, 2000), { kind: "PLAIN", turnDegrees: 90, lengthMm: 1500 }, { kind: "PLAIN" }] } }),
+      ),
+    );
+    const bodies = await Promise.all(responses.map((r) => r.text()));
+    responses.forEach((r, i) => expect(r.status(), bodies[i]).toBe(200));
+    const partitionIds = bodies.map((b) => (JSON.parse(b) as { room: Room }).room.sides.find((s) => s.kind === "PARTITION")!.partitionId!);
+    const numbers = await Promise.all(partitionIds.map(async (id) => (await t.partition(id)).partitionNumber));
+    expect(new Set(numbers).size, `partition numbers ${numbers.join(",")} are distinct`).toBe(5);
+  });
+
   test("keep-by-partitionId: reorder/relabel keeps partitions + side ids and does NOT invalidate; removing one deletes it and invalidates; adding one invalidates", async ({ as, f, run, url }) => {
     const w = await f.wall();
     const t = wallAt(as.admin, url);

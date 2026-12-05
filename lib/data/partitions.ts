@@ -75,6 +75,11 @@ export async function getPartitionById(session: SessionData, id: string) {
 
 // ─── Mutations ──────────────────────────────────────────────────────────────
 
+/** The advisory-lock key that serialises partition-number allocation within one org. */
+export function partitionNumberLockKey(organizationId: string): string {
+  return `partition-number:${organizationId}`;
+}
+
 /**
  * Create a Partition inside an already-open transaction. Currently the only caller is
  * lib/data/rooms.ts's replaceSides() (which opens its own transaction for the plain->partition
@@ -91,8 +96,12 @@ export async function getPartitionById(session: SessionData, id: string) {
  *
  * Steps:
  * 1. Verify roomId belongs to the session's org (prevents cross-tenant FK reference).
- * 2. Aggregate MAX(partitionNumber) across ALL Partitions for the org.
- * 3. Assign partitionNumber = max + 1 and create the Partition row.
+ * 2. Take the per-org transaction advisory lock (Stage 41 Batch 0): two concurrent transactions of the
+ *    same org used to read the same MAX and collide on the unique index (P2002 -> raw 500; backlog
+ *    2026-10-10 and 2026-11-21). The lock serialises the allocation per org, is released at commit or
+ *    rollback of the caller's transaction, and is safe under pgbouncer transaction pooling.
+ * 3. Aggregate MAX(partitionNumber) across ALL Partitions for the org.
+ * 4. Assign partitionNumber = max + 1 and create the Partition row.
  *
  * Throws { code: "ROOM_NOT_FOUND" } if roomId doesn't resolve within the org.
  */
@@ -111,6 +120,8 @@ export async function createPartitionInTx(
       code: "ROOM_NOT_FOUND",
     });
   }
+
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${partitionNumberLockKey(organizationId)}, 0))`;
 
   const max = await tx.partition.aggregate({
     where: { organizationId },

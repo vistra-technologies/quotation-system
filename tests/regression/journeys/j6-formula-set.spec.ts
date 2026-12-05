@@ -308,16 +308,22 @@ test("J6: formula set author → assign → new version → assign → what pinn
         const door5Cfg = (thickness: string) => doorCfg(door, { isDoubleLeaf: "No", handleCode, cornerConnBigLeafCode: bigLeafCode, doorCloserCode: closerCode, framedDoorSealCode: sealCode, doorThickness: thickness });
         const ds5 = await addSelection(admin, org.slug, p5.project.id, "DOOR", `${run.prefix}J6 Door 5`, door5Cfg("10"));
         await json(await admin.patch(B(`/partitions/${p5WallId}`), { data: { heightMm: 3000, design: designOf([[2000, [[3000, ds5]]]]) } }));
+        // Stage 41 B0 (Stage 40 bugs-3 MINOR): a DOOR m2 item carrying ONLY doorThickness (no doorType) has a different Matches
+        // field set than the exact pair the formula needs (exactKeys, Q-D69), so it is skipped and named in the refusal message.
+        const thicknessOnlyCode = `${run.prefix}j6-dtonly`.toUpperCase();
+        const thicknessOnly = await admin.post(B("/inventory"), { data: { code: thicknessOnlyCode, name: `${thicknessOnlyCode} name`, measurementUnit: "m²", perUnitQuantity: 1, soldInWholePacks: false, componentTypeId: doorTypeId, attributes: { doorThickness: "10" }, active: true } });
+        expect(thicknessOnly.status(), await thicknessOnly.text()).toBe(201);
         // Submit Design: expect 422 — the closer and framed door seal codes are not in this org's inventory.
         const submitResp5 = await admin.post(B(`/projects/${p5.project.id}/submit-design`), { data: {} });
         const { problems: p5Problems } = await refused(submitResp5);
         expect(p5Problems.some((p) => p.kind === "UNRESOLVED_CODE" && p.code === closerCode), "the closer code must give UNRESOLVED_CODE").toBe(true);
         expect(p5Problems.some((p) => p.kind === "UNRESOLVED_CODE" && p.code === sealCode), "the framed door seal code must give UNRESOLVED_CODE").toBe(true);
-        // Batch 3 AC1 (j6): doorGlass formula fires for the door cell; no DOOR-typed m² item with
-        // Matches rows exists in this throwaway org, so it gives UNRESOLVED_MATCH.
-        // (Even if such an item existed, the DOOR type here has no doorThickness field in its schema,
-        // so fieldTypes.get("doorThickness") === undefined and no match would be found either way.)
+        // Batch 3 AC1 (j6): doorGlass formula fires for the door cell; no DOOR-typed m² item with exactly the Matches
+        // rows doorType + doorThickness exists in this throwaway org yet (the DOOR type has both fields, schema step
+        // above), so it gives UNRESOLVED_MATCH.
         expect(p5Problems.some((p) => p.kind === "UNRESOLVED_MATCH" && p.locus?.formulaId === "doorGlass"), "doorGlass must give UNRESOLVED_MATCH").toBe(true);
+        const doorGlassMiss = p5Problems.find((p) => p.kind === "UNRESOLVED_MATCH" && p.locus?.formulaId === "doorGlass");
+        expect(doorGlassMiss!.message, "the doorThickness-only item is named as skipped").toContain(`Matches fields must be exactly doorType, doorThickness; skipped (different fields): ${thicknessOnlyCode}`);
 
         // Stage 40 T1 (Batch 3 API AC2 + UI-AC3 data): a DOOR-typed m2 item with exactly the Matches rows doorType + doorThickness
         // (exactKeys, Q-D69; doorType "Simple Glass" is what doorCfg uses) bills the door glass.

@@ -1,6 +1,7 @@
 // Regression orchestrator: coverage map → unit tests → playwright (re-run failed TESTS once) → exit code.
 // R16: a failed cleanup (teardown errors / strays / delta / revert failures, teardown threw, or setup never
 // completed) is never retried — retrying would hide it. Only plain test failures get one --last-failed re-run.
+// Stage 41: that re-run is widened to the whole file for any failure inside a serial describe (scripts/regression-widen.ts).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -93,6 +94,8 @@ if (r.cleanupFailed) {
 } else if (r.testsFailed) {
   const firstRunId = r.runId;
   console.log("\n=== pass 1 of 2 failed — automatic serial re-run (--workers=1) follows; do NOT start another run ===");
+  // Stage 41: a failed test inside a serial describe is re-run with its whole file (predecessors seed its state).
+  run("widen serial files", "npx", ["tsx", "scripts/regression-widen.ts", `"${LAST_RUN}"`]);
   // RGR_MERGE_FROM: the reporter folds this re-run's results into the first pass's, marking recovered tests flaky.
   r = pass("regression (failed only)", ["--last-failed", "--workers=1"], {
     ...process.env,
