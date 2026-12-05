@@ -17,8 +17,11 @@ function walk(dir: string, pred: (name: string) => boolean, out: string[] = []):
   return out;
 }
 
-/** Remove line and block comments, leaving string/template literals intact. */
-export function stripComments(src: string): string {
+/**
+ * Remove line and block comments, leaving string/template literals intact. `keepLines` keeps the newlines a block
+ * comment spans, so a position in the result is on the same line number as in the source.
+ */
+export function stripComments(src: string, keepLines = false): string {
   let out = "";
   let i = 0;
   while (i < src.length) {
@@ -30,7 +33,10 @@ export function stripComments(src: string): string {
     }
     if (c === "/" && n === "*") {
       i += 2;
-      while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) i++;
+      while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) {
+        if (keepLines && src[i] === "\n") out += "\n";
+        i++;
+      }
       i += 2;
       out += " ";
       continue;

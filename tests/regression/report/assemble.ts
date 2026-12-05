@@ -44,7 +44,7 @@ export function collectNotExercised(rows: Array<{ notExercised?: string[] }>): A
   return [...m].sort(([a], [b]) => a.localeCompare(b)).map(([description, tests]) => ({ description, tests }));
 }
 
-/** The `--last-failed` re-run only contains the first pass's failures: fold it back into the full picture. */
+/** The `--last-failed` re-run contains the first pass's failures plus the rest of any serial describe holding one (scripts/regression-widen.ts): fold it back into the full picture. */
 export function mergeResults(prev: ResultsFile, cur: ResultsFile): ResultsFile {
   const byId = new Map(prev.rows.map((r) => [r.id, r] as const));
   for (const r of cur.rows) {
