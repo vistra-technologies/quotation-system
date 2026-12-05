@@ -356,7 +356,7 @@ test("J10: Quick Estimate on inquiries — attach on New Inquiry, Create, detail
     expect(res.status(), await res.text()).toBe(201);
     await withPage(browser, run, "distributor", async ({ page }) => {
       await page.goto(orgUrl(slug, `/inquiries/${id}`));
-      const add = page.getByTestId("qe-add-estimate");
+      const add = page.getByTestId("qe-add-estimate").filter({ visible: true });
       await expect(add).toHaveText("Add estimate");
       await expect(page.getByTestId("qe-est-section")).toHaveCount(0);
     });

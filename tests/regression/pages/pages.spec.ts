@@ -163,7 +163,7 @@ for (const row of PAGES) {
           const res = await o.page.goto(t.url);
           expect(res?.status()).toBe(200);
           await expectLands(() => orgPathOf(run, o.page.url()), "/login");
-          await expect(o.page.getByText(ORG_LOGIN_TEXT)).toBeVisible();
+          await expect(o.page.getByText(ORG_LOGIN_TEXT).filter({ visible: true })).toBeVisible();
           await expectNoContent(o, row);
         });
       });
@@ -174,7 +174,7 @@ for (const row of PAGES) {
           const res = await o.page.goto(t.url);
           expect(res?.status()).toBe(200);
           await expectLands(() => orgPathOf(run, o.page.url()), "/login");
-          await expect(o.page.getByText(CROSS_ORG_TEXT)).toBeVisible();
+          await expect(o.page.getByText(CROSS_ORG_TEXT).filter({ visible: true })).toBeVisible();
           await expect(o.page.getByText(`You are signed in to RGR ${run.runId} B.`, { exact: false })).toBeVisible(); // names org B only
           await expectNoContent(o, row);
         });
@@ -232,7 +232,7 @@ for (const row of PAGES) {
           const res = await o.page.goto(t.url);
           expect(res?.status()).toBe(200);
           await expectLands(() => apexPathOf(o.page.url()), "/controls/login");
-          await expect(o.page.getByText(SA_LOGIN_TEXT)).toBeVisible();
+          await expect(o.page.getByText(SA_LOGIN_TEXT).filter({ visible: true })).toBeVisible();
           await expectNoContent(o, row);
         });
       });
@@ -242,7 +242,7 @@ for (const row of PAGES) {
         await withPage({ browser, run }, "admin", undefined, async (o) => {
           await o.page.goto(t.url);
           await expectLands(() => apexPathOf(o.page.url()), "/controls/login");
-          await expect(o.page.getByText(SA_LOGIN_TEXT)).toBeVisible();
+          await expect(o.page.getByText(SA_LOGIN_TEXT).filter({ visible: true })).toBeVisible();
           await expectNoContent(o, row);
         });
       });
@@ -300,7 +300,7 @@ for (const row of PAGES) {
           await withPage({ browser, run }, "orgB-admin", undefined, async (o) => {
             await o.page.goto(t.url);
             await expectLands(() => orgPathOf(run, o.page.url()), "/login");
-            await expect(o.page.getByText(CROSS_ORG_TEXT)).toBeVisible();
+            await expect(o.page.getByText(CROSS_ORG_TEXT).filter({ visible: true })).toBeVisible();
             await expect(o.page.getByText(`You are signed in to RGR ${run.runId} B.`, { exact: false })).toBeVisible();
             await expect(o.page.getByText(ORG_LOGIN_TEXT)).toHaveCount(0); // the form is replaced by the notice
           });
@@ -1863,7 +1863,7 @@ test.describe("Stage 36 B3: Product Pricing admin page, throwaway org B", () => 
       await page.goto(orgUrl(run.orgB.slug, "/admin/product-pricing"));
       const tab = page.getByTestId(`type-tab-${fx.code}`).filter({ visible: true });
       await tab.click();
-      await expect(page.getByText("1 orphaned combination")).toBeVisible();
+      await expect(page.getByText("1 orphaned combination").filter({ visible: true })).toBeVisible();
       await expect(tab).toContainText("1 / 2 priced");
       await page.getByRole("button", { name: "Show orphaned" }).click();
       const rows = page.getByTestId("pricing-row");
@@ -2540,7 +2540,7 @@ test.describe("Stage 39 B3: Organization Settings, Minimum Margin, throwaway org
       });
       await page.goto(orgUrl(run.orgB.slug, "/admin/settings"));
       await expect(page.getByRole("heading", { level: 1, name: "Organization Settings" })).toBeVisible();
-      await expect(page.getByText("Minimum Margin", { exact: true })).toBeVisible();
+      await expect(page.getByText("Minimum Margin", { exact: true }).filter({ visible: true })).toBeVisible();
       await expect(page.getByTestId("min-margin-value")).toHaveText(shown);
       await expect(page.getByTestId("default-currency-value")).toBeVisible();
       await page.getByLabel("About Minimum Margin").hover();

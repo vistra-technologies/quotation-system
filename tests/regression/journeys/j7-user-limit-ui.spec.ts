@@ -36,7 +36,7 @@ test("J7: at the user cap — SA pill / disabled Add / notice, org-admin banner,
     await withPage(browser, run, "sa", async (s) => {
       await s.page.goto("/controls/orgs");
       const row = s.page.locator("tr", { hasText: org.slug });
-      const pill = row.getByText("2/2", { exact: true });
+      const pill = row.getByText("2/2", { exact: true }).filter({ visible: true });
       await expect(pill).toBeVisible();
       await expect(pill).toHaveClass(/bg-status-pending-bg/);
 

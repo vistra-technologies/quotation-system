@@ -121,7 +121,8 @@ export async function createPartitionInTx(
     });
   }
 
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${partitionNumberLockKey(organizationId)}, 0))`;
+  // pg_advisory_xact_lock returns void, which Prisma cannot deserialize: select a plain column from it instead.
+  await tx.$queryRaw`SELECT 1 AS "locked" FROM (SELECT pg_advisory_xact_lock(hashtextextended(${partitionNumberLockKey(organizationId)}, 0))) AS "l"`;
 
   const max = await tx.partition.aggregate({
     where: { organizationId },

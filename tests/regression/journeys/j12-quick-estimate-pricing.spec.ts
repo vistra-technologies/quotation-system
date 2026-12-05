@@ -293,7 +293,7 @@ test("J12: Quick Estimate product pricing: auto-populate, Reset, description, cu
     );
     await withPage(browser, run, "orgB-admin", async (o) => {
       await o.page.goto(orgUrl(run.orgB.slug, `/inquiries/${created.inquiry.id}`));
-      const table = o.page.getByTestId("qe-est-table");
+      const table = o.page.getByTestId("qe-est-table").filter({ visible: true });
       await expect(table).toBeVisible();
       await expect(table).toContainText("attached");
       await expect(table).toContainText("legacy");
