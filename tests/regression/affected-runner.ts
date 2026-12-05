@@ -106,7 +106,53 @@ const PAGE_FILE = /[/\\]page\.(tsx|ts|jsx|js)$/;
 const SPEC_FILE = /tests[/\\]regression[/\\].*\.spec\.ts$/;
 // Lib files that have no direct coverage-map entry but affect many routes
 const LIB_PATTERN = /^lib[/\\]/;
-const KNOWN_BROAD_LIBS = [/^lib[/\\]data[/\\]/, /^lib[/\\]session\.ts$/, /^lib[/\\]api-auth\.ts$/];
+const BROAD_THRESHOLD = 40;
+
+// Import graph over app/**, lib/**, components/**: file -> files that import it (reverse edges).
+// Resolves "@/x/y" (repo root alias) and relative imports to a real .ts/.tsx/index file.
+const SRC_ROOTS = ["app", "lib", "components"].map((d) => path.join(ROOT, d));
+const importedBy = new Map<string, Set<string>>();
+function resolveImport(fromAbs: string, spec: string): string | null {
+  let base: string;
+  if (spec.startsWith("@/")) base = path.join(ROOT, spec.slice(2));
+  else if (spec.startsWith(".")) base = path.resolve(path.dirname(fromAbs), spec);
+  else return null;
+  for (const c of [base + ".ts", base + ".tsx", path.join(base, "index.ts"), path.join(base, "index.tsx"), base]) {
+    if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
+  }
+  return null;
+}
+for (const dir of SRC_ROOTS) {
+  for (const f of walk(dir, (n) => /\.(ts|tsx)$/.test(n))) {
+    const src = fs.readFileSync(f, "utf-8");
+    for (const m of src.matchAll(/(?:from|import)\s*\(?\s*["']([^"']+)["']/g)) {
+      const target = resolveImport(f, m[1]);
+      if (!target) continue;
+      let s = importedBy.get(target);
+      if (!s) importedBy.set(target, (s = new Set()));
+      s.add(f);
+    }
+  }
+}
+/** Route/page entry files (repo-relative, forward slashes) that transitively import `rel`. */
+function entriesImporting(rel: string): Set<string> {
+  const start = path.join(ROOT, rel.replace(/\//g, path.sep));
+  const seen = new Set<string>([start]);
+  const queue = [start];
+  const out = new Set<string>();
+  while (queue.length) {
+    const cur = queue.pop()!;
+    const r = path.relative(ROOT, cur).replace(/\\/g, "/");
+    if (r.startsWith("app/") && (ROUTE_FILE.test(r) || PAGE_FILE.test(r))) out.add(r);
+    for (const p of importedBy.get(cur) ?? []) {
+      if (!seen.has(p)) {
+        seen.add(p);
+        queue.push(p);
+      }
+    }
+  }
+  return out;
+}
 
 const selectedSpecs = new Set<string>();
 const warnings: string[] = [];
@@ -145,10 +191,28 @@ for (const rel of changedFiles) {
     continue;
   }
 
-  if (LIB_PATTERN.test(rel) && KNOWN_BROAD_LIBS.some((p) => p.test(rel))) {
-    warnings.push(`  ${rel} is a shared lib with no direct coverage map entry.`);
+  if (LIB_PATTERN.test(rel) || /^components[/\\]/.test(rel) || /^app[/\\].*\.(ts|tsx)$/.test(rel)) {
+    // Shared module (lib/**, components/**, or a non-route file under app/**): walk the import graph
+    // upward to the route.ts / page.tsx files that use it, then map those to specs.
+    const entries = entriesImporting(rel);
+    if (entries.size === 0) {
+      warnings.push(`  ${rel} is imported by no route or page (or only dynamically): no spec mapped.`);
+    }
+    for (const e of entries) {
+      const url = urlOf(APP_DIR, path.join(ROOT, e));
+      const key = ROUTE_FILE.test(e) ? `route:${url}` : `page:${url === "/" ? "/" : url}`;
+      const specs = coverageIndex.get(key);
+      if (specs) for (const s of specs) selectedSpecs.add(s);
+    }
+    if (entries.size > BROAD_THRESHOLD) {
+      warnings.push(
+        `  ${rel} reaches ${entries.size} routes/pages (broad shared module): the mapped specs are a large slice; ` +
+          `consider the full suite only if this is the final change before promotion.`,
+      );
+    }
+    continue;
   }
-  // Non-app/non-spec files are silently skipped (prisma schema, scripts, config, etc.)
+  // Other files are silently skipped (prisma schema, scripts, config, etc.)
 }
 
 // ---------------------------------------------------------------------------
@@ -171,7 +235,7 @@ console.log(`\naffected-runner: base=${base}, changed files=${changedFiles.lengt
 if (warnings.length) {
   console.warn(`\nWARNINGS — files with no direct spec mapping:`);
   for (const w of warnings) console.warn(w);
-  console.warn(`  Recommendation: run the full suite (npm run test:regression) to ensure coverage.`);
+  console.warn(`  Recommendation: add the specs for these files by hand (policy: scoped runs; the full suite runs once in the test phase).`);
 }
 
 if (filteredSpecs.length === 0 && uiExcluded > 0) {
