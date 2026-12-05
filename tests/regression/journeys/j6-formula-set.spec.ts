@@ -308,6 +308,10 @@ test("J6: formula set author → assign → new version → assign → what pinn
         const door5Cfg = (thickness: string) => doorCfg(door, { isDoubleLeaf: "No", handleCode, cornerConnBigLeafCode: bigLeafCode, doorCloserCode: closerCode, framedDoorSealCode: sealCode, doorThickness: thickness });
         const ds5 = await addSelection(admin, org.slug, p5.project.id, "DOOR", `${run.prefix}J6 Door 5`, door5Cfg("10"));
         await json(await admin.patch(B(`/partitions/${p5WallId}`), { data: { heightMm: 3000, design: designOf([[2000, [[3000, ds5]]]]) } }));
+        // Q-D69: a DOOR m2 item with ONLY a doorThickness Matches row (no doorType) is skipped, and the refusal message names it.
+        const partialCode = `${run.prefix}j6-dgpart`.toUpperCase();
+        const partialRes = await admin.post(B("/inventory"), { data: { code: partialCode, name: `${partialCode} name`, measurementUnit: "m²", perUnitQuantity: 1, soldInWholePacks: false, componentTypeId: doorTypeId, attributes: { doorThickness: "10" }, active: true } });
+        expect(partialRes.status(), await partialRes.text()).toBe(201);
         // Submit Design: expect 422 — the closer and framed door seal codes are not in this org's inventory.
         const submitResp5 = await admin.post(B(`/projects/${p5.project.id}/submit-design`), { data: {} });
         const { problems: p5Problems } = await refused(submitResp5);
@@ -318,6 +322,9 @@ test("J6: formula set author → assign → new version → assign → what pinn
         // (Even if such an item existed, the DOOR type here has no doorThickness field in its schema,
         // so fieldTypes.get("doorThickness") === undefined and no match would be found either way.)
         expect(p5Problems.some((p) => p.kind === "UNRESOLVED_MATCH" && p.locus?.formulaId === "doorGlass"), "doorGlass must give UNRESOLVED_MATCH").toBe(true);
+        const dgMsg = p5Problems.find((p) => p.kind === "UNRESOLVED_MATCH" && p.locus?.formulaId === "doorGlass")!.message;
+        expect(dgMsg, "message names the exact key set").toContain("exactly doorType, doorThickness");
+        expect(dgMsg, "the doorThickness-only item is listed as skipped").toContain(`skipped (different fields): ${partialCode}`);
 
         // Stage 40 T1 (Batch 3 API AC2 + UI-AC3 data): a DOOR-typed m2 item with exactly the Matches rows doorType + doorThickness
         // (exactKeys, Q-D69; doorType "Simple Glass" is what doorCfg uses) bills the door glass.
