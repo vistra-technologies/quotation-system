@@ -305,35 +305,52 @@ async function createOnce(session: SessionData, projectId: string): Promise<Quot
 
 // ─── mutations on an existing quotation ─────────────────────────────────────────────────────────────────
 
-interface Locked {
+export interface Locked {
   tx: Tx;
   row: QuotationRow;
   project: { id: string; currency: string; externalCompanyId: string | null; extraItems: unknown; extraItemsUpdatedAt: Date | null };
 }
 
 /**
- * Shared frame of Refresh / Reset / Renew / PATCH: ownership-filtered project, the project's quotation, its row
- * locked (S38-3) and re-read AFTER the lock, ORDERED refused (409). `fn` runs inside the same transaction.
+ * The locked frame of every quotation mutation, on an open transaction: ownership-filtered project, the project's
+ * quotation row locked (S38-3) and re-read AFTER the lock, ORDERED refused (409). The project's `extraItems` and
+ * `extraItemsUpdatedAt` are ALSO re-read after the lock (Stage 41 review fix): a quotation-page Other write holds the
+ * Quotation lock while it writes `extraItems` and the line together, so only a post-lock read sees both or neither.
+ * Reading them before the lock let Refresh rebuild the Other lines from a stale list and drop a just-added line.
  */
+export async function lockQuotationFrame(
+  tx: Tx,
+  session: SessionData,
+  projectId: string,
+): Promise<QuotationOutcome | Locked> {
+  const project = await ownedProject(tx, session, projectId);
+  if (!project) return { kind: "projectNotFound" };
+  const found = await tx.quotation.findFirst({
+    where: { projectId, organizationId: session.organizationId },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
+  });
+  if (!found) return { kind: "noQuotation" };
+  await lockRow(tx, "Quotation", found.id);
+  const row = await tx.quotation.findUniqueOrThrow({ where: { id: found.id }, select: QUOTATION_SELECT });
+  if (row.status === "ORDERED") return { kind: "ordered" };
+  const fresh = await tx.project.findUniqueOrThrow({
+    where: { id: project.id },
+    select: { extraItems: true, extraItemsUpdatedAt: true },
+  });
+  return { tx, row, project: { ...project, extraItems: fresh.extraItems, extraItemsUpdatedAt: fresh.extraItemsUpdatedAt } };
+}
+
+/** Shared frame of Refresh / Reset / Renew / PATCH: `lockQuotationFrame`, then `fn` in the same transaction. */
 async function withLockedQuotation(
   session: SessionData,
   projectId: string,
   fn: (l: Locked) => Promise<QuotationOutcome>,
 ): Promise<QuotationOutcome> {
-  const orgId = session.organizationId;
   return prisma.$transaction(async (tx): Promise<QuotationOutcome> => {
-    const project = await ownedProject(tx, session, projectId);
-    if (!project) return { kind: "projectNotFound" };
-    const found = await tx.quotation.findFirst({
-      where: { projectId, organizationId: orgId },
-      orderBy: { createdAt: "asc" },
-      select: { id: true },
-    });
-    if (!found) return { kind: "noQuotation" };
-    await lockRow(tx, "Quotation", found.id);
-    const row = await tx.quotation.findUniqueOrThrow({ where: { id: found.id }, select: QUOTATION_SELECT });
-    if (row.status === "ORDERED") return { kind: "ordered" };
-    return fn({ tx, row, project });
+    const frame = await lockQuotationFrame(tx, session, projectId);
+    if ("kind" in frame) return frame;
+    return fn(frame);
   });
 }
 
