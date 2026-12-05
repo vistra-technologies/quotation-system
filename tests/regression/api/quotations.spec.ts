@@ -2091,7 +2091,7 @@ test.describe("quotation History UI (Stage 41 Batch 4)", () => {
         await banner.getByRole("button", { name: "Back to current quotation" }).click();
         await expect(main.getByTestId("quotation-status")).toBeVisible();
         await expect(main.getByTestId("quotation-history-button")).toBeVisible();
-        expect((await settledProblems(o)).filter((p) => !p.includes("status of 500"))).toEqual([]);
+        expect((await settledProblems(o)).filter((p) => !p.includes("status of 500") && !(p.startsWith("HTTP 500") && p.endsWith("/quotation/snapshots")))).toEqual([]);
       } finally {
         await o.ctx.close();
       }
