@@ -1590,3 +1590,222 @@ test.describe("quotation page (UI)", () => {
   });
 
 });
+
+// ─── Other editing on the quotation page (Stage 41 Batch 2, M1 option A) ────────────────────────────────────────────
+
+test.describe("quotation page Other editing (Stage 41 Batch 2)", () => {
+  test("options ?prices=1: staff get the Inventory price band in the QUOTATION currency; a QUOTE-only user is refused; without the flag there is no price field", async ({ as, f, url, run, ledger }) => {
+    test.setTimeout(300_000);
+    const projectId = await distributorWall(f, as, url, run, ledger);
+    const codes = await materialCodes(as.admin, url, projectId);
+    const { restore } = await priceItems(as.admin, url, codes, "AED");
+    const other = await pricedOtherItem(f, as, url);
+    try {
+      await quotation(await as.admin.post(qUrl(url, projectId)), 201);
+      const opt = `${summaryUrl(url, projectId)}/options`;
+      const withPrices = await body<{ items: { code: string }[]; prices: Record<string, { price: string; min: string; allowAbove: boolean }> }>(await as.admin.get(`${opt}?prices=1`), 200);
+      expect(withPrices.prices[other.code]).toEqual({ price: "50.00", min: "40.00", allowAbove: false });
+      expect(withPrices.items.some((i) => i.code === other.code)).toBe(true);
+      const plain = await body<Record<string, unknown>>(await as.admin.get(opt), 200);
+      expect(Object.keys(plain)).toEqual(["items"]);
+      const refused = await as.distributor.get(`${opt}?prices=1`);
+      expect(refused.status(), await refused.text()).toBe(403);
+      // the distributor still reads the plain list (QUOTE holder, project not required to be Draft)
+      expect(Object.keys(await body<Record<string, unknown>>(await as.distributor.get(opt), 200))).toEqual(["items"]);
+    } finally {
+      await other.restore();
+      await restore();
+    }
+  });
+
+  test("UI: staff add a custom item with a price and an Inventory item (prefilled price and range), edit mode hides the Other price pencil, edit, delete confirm names the Summary, a row removed on the Summary shows the conflict box", async ({ browser, run, f, as, url }) => {
+    test.setTimeout(600_000);
+    const { projectId, q0, restore } = await quotedWall(f, as, url);
+    const other = await pricedOtherItem(f, as, url);
+    try {
+      const o = await openAs(browser, run, "admin");
+      try {
+        const page = o.page;
+        const main = page.getByRole("main");
+        await page.goto(orgTarget(run, `/projects/${projectId}/quotation`));
+        await expect(main.getByTestId("quotation-number")).toHaveText(q0.number);
+        await expect(main.getByTestId("quotation-other-edit")).toHaveCount(0); // no Other lines yet: the Add row stands alone
+        const addEmpty = main.getByTestId("quotation-other-add-empty");
+        await expect.poll(() => isHydrated(addEmpty)).toBe(true);
+        // ContextMenu closes on any scroll: scroll the button into view first
+        await addEmpty.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(300);
+        await addEmpty.click();
+        await page.getByRole("menuitem", { name: "Custom item" }).click();
+        const drawer = page.getByRole("dialog", { name: "Add custom item" });
+        await expect(drawer).toBeVisible();
+        const name = `${run.prefix}Fee`;
+        await drawer.getByTestId("other-name").fill(name);
+        await drawer.getByTestId("other-qty").fill("2");
+        await drawer.getByTestId("other-unit").getByRole("combobox").click();
+        await page.getByRole("option", { name: /^m \(Metre\)/ }).click();
+        // staff: a Unit price field; blank allowed (the (i)), any price above 0
+        await expect(drawer.getByTestId("other-price-range")).toHaveText("Any price above 0");
+        await expect(drawer.getByTestId("other-price-blank-tip")).toBeVisible();
+        await drawer.getByTestId("other-price").fill("0");
+        await expect(drawer.getByTestId("other-price-error")).toHaveText("Enter a price above 0.");
+        await expect(drawer.getByTestId("other-item-save")).toBeDisabled();
+        await drawer.getByTestId("other-price").fill("25.00");
+        const [added] = await Promise.all([
+          page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/quotation/other-items")),
+          drawer.getByTestId("other-item-save").click(),
+        ]);
+        expect(added.status(), await added.text()).toBe(201);
+        expect(JSON.parse(added.request().postData() ?? "{}")).toMatchObject({ kind: "FREE", name, quantity: 2, unitPrice: "25.00" });
+        const row = main.getByTestId("quotation-line").filter({ hasText: name });
+        await expect(row).toHaveCount(1);
+        await expect(row).toContainText("25.00");
+        await expect(row.getByTestId("quotation-line-edit")).toHaveCount(1); // read mode: the price pencil stays
+
+        // Edit mode: row tools, no price pencil or Reset on Other rows, an Add item row
+        await main.getByTestId("quotation-other-edit").click();
+        await expect(main.getByTestId("quotation-other-done")).toBeVisible();
+        await expect(row.getByTestId("quotation-line-edit")).toHaveCount(0);
+        await expect(row.getByTestId("quotation-line-reset")).toHaveCount(0);
+        const addItem = main.getByTestId("quotation-other-add-item");
+        await addItem.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(300);
+        await addItem.click();
+        await page.getByRole("menuitem", { name: "Inventory item" }).click();
+        const picker = page.getByRole("dialog", { name: "Add Inventory item" });
+        await picker.getByTestId("other-picker-search").fill(other.code);
+        await picker.locator(`[data-testid="other-picker-option"][data-code="${other.code}"]`).click();
+        await expect(picker.getByTestId("other-price")).toHaveValue("50.00"); // prefilled from the Inventory price
+        await expect(picker.getByTestId("other-price-range")).toHaveText("Range 40 to 50");
+        await picker.getByTestId("other-picker-qty").fill("3");
+        const [addedInv] = await Promise.all([
+          page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/quotation/other-items")),
+          picker.getByTestId("other-picker-add").click(),
+        ]);
+        expect(addedInv.status(), await addedInv.text()).toBe(201);
+        expect(JSON.parse(addedInv.request().postData() ?? "{}")).toEqual({ kind: "INVENTORY", code: other.code, quantity: 3 }); // price left at the prefill: not sent
+        const invRow = main.getByTestId("quotation-line").filter({ hasText: other.code });
+        await expect(invRow).toContainText("150.00");
+
+        // D4: the added code now reads "In Other" and is disabled
+        await main.getByTestId("quotation-other-add-item").click();
+        await page.getByRole("menuitem", { name: "Inventory item" }).click();
+        const picker2 = page.getByRole("dialog", { name: "Add Inventory item" });
+        await picker2.getByTestId("other-picker-search").fill(other.code);
+        await expect(picker2.locator(`[data-testid="other-picker-option"][data-code="${other.code}"]`)).toHaveAttribute("aria-disabled", "true");
+        await picker2.getByRole("button", { name: "Cancel" }).click();
+
+        // edit the Inventory row: typed quantity, price inside the range only
+        await invRow.getByTestId("quotation-other-row-edit").click();
+        const edit = page.getByRole("dialog", { name: "Edit item" });
+        await expect(edit.getByTestId("other-qty")).toHaveValue("3");
+        await edit.getByTestId("other-price").fill("55");
+        await expect(edit.getByTestId("other-price-error")).toHaveText("Enter a price from 40 to 50.");
+        await expect(edit.getByTestId("other-item-save")).toBeDisabled();
+        await edit.getByTestId("other-price").fill("45.00");
+        const [patched] = await Promise.all([
+          page.waitForResponse((r) => r.request().method() === "PATCH" && /\/quotation\/other-items\/[^/]+$/.test(r.url())),
+          edit.getByTestId("other-item-save").click(),
+        ]);
+        expect(patched.status(), await patched.text()).toBe(200);
+        expect(JSON.parse(patched.request().postData() ?? "{}")).toEqual({ quantity: 3, unitPrice: "45.00" });
+        await expect(invRow).toContainText("135.00");
+
+        // delete: the confirm names the Summary
+        await invRow.getByTestId("quotation-other-row-delete").click();
+        const confirm = page.getByRole("dialog", { name: "Delete item?" });
+        await expect(confirm).toContainText("is removed from Other on this quotation and on the Summary.");
+        const [del] = await Promise.all([
+          page.waitForResponse((r) => r.request().method() === "DELETE" && /\/quotation\/other-items\/[^/]+$/.test(r.url())),
+          confirm.getByRole("button", { name: "Delete", exact: true }).click(),
+        ]);
+        expect(del.status(), await del.text()).toBe(200);
+        await expect(main.getByTestId("quotation-line").filter({ hasText: other.code })).toHaveCount(0);
+
+        // D2: the custom row is removed on the Summary while its edit drawer is open: Save shows the conflict box, Save stays off
+        const stored = (await body<{ extraItems: { id: string; name?: string }[] }>(await as.admin.get(summaryUrl(url, projectId)), 200)).extraItems.find((e) => e.name === name)!;
+        await row.getByTestId("quotation-other-row-edit").click();
+        const edit2 = page.getByRole("dialog", { name: "Edit item" });
+        await edit2.getByTestId("other-qty").fill("5");
+        expect((await as.admin.delete(summaryUrl(url, projectId, stored.id))).status()).toBe(200);
+        await edit2.getByTestId("other-item-save").click();
+        await expect(edit2.getByTestId("other-drawer-error")).toContainText("This item was removed on the Summary. Refresh the quotation.");
+        await expect(edit2.getByTestId("other-item-save")).toBeDisabled();
+        await edit2.getByTestId("other-conflict-refresh").click();
+        await expect(page.getByRole("dialog").getByRole("heading", { name: "Refresh quotation?" })).toBeVisible();
+        await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
+        await main.getByTestId("quotation-other-done").click();
+        // the one 409 is the conflict this test provokes (the browser logs every 4xx)
+        expect((await settledProblems(o)).filter((p) => p !== "console.error: Failed to load resource: the server responded with a status of 409 ()")).toEqual([]);
+      } finally {
+        await o.ctx.close();
+      }
+    } finally {
+      await other.restore();
+      await restore();
+    }
+  });
+
+  test("UI: a QUOTE-only user adds without a price field and sees the (i) on No price; an ORDERED quotation has no Other editing and shows the Ordered pill", async ({ browser, run, f, as, url, ledger }) => {
+    test.setTimeout(600_000);
+    const projectId = await distributorWall(f, as, url, run, ledger);
+    const codes = await materialCodes(as.admin, url, projectId);
+    const { restore } = await priceItems(as.admin, url, codes, "AED");
+    try {
+      const q0 = await quotation(await as.admin.post(qUrl(url, projectId)), 201);
+      const dist = await openAs(browser, run, "distributor");
+      try {
+        const page = dist.page;
+        const main = page.getByRole("main");
+        await page.goto(orgTarget(run, `/projects/${projectId}/quotation`));
+        await expect(main.getByTestId("quotation-number")).toHaveText(q0.number);
+        const addEmpty = main.getByTestId("quotation-other-add-empty");
+        await expect.poll(() => isHydrated(addEmpty)).toBe(true);
+        await addEmpty.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(300);
+        await addEmpty.click();
+        await page.getByRole("menuitem", { name: "Custom item" }).click();
+        const drawer = page.getByRole("dialog", { name: "Add custom item" });
+        await drawer.getByTestId("other-name").fill(`${run.prefix}Held`);
+        await drawer.getByTestId("other-qty").fill("1");
+        await drawer.getByTestId("other-unit").getByRole("combobox").click();
+        await page.getByRole("option", { name: /^m \(Metre\)/ }).click();
+        await expect(drawer.getByTestId("other-price")).toHaveCount(0); // D6: the live drawer, no price field
+        const [res] = await Promise.all([
+          page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/quotation/other-items")),
+          drawer.getByTestId("other-item-save").click(),
+        ]);
+        expect(res.status(), await res.text()).toBe(201);
+        const row = main.getByTestId("quotation-line").filter({ hasText: `${run.prefix}Held` });
+        await expect(row.getByTestId("quotation-line-no-price")).toBeVisible();
+        const tip = row.getByTestId("quotation-no-price-tip");
+        await expect(tip).toHaveCount(1);
+        await expect(tip.locator("[role=tooltip]")).toHaveText("Ask your admin to price this line.");
+        await expect(main.getByTestId("totals-grand")).toHaveText("Not priced");
+        expect(await settledProblems(dist)).toEqual([]);
+      } finally {
+        await dist.ctx.close();
+      }
+
+      // D5: an ORDERED quotation is read only: the Ordered pill, no Edit, no Add row
+      await rgrSetQuotationState(projectId, { status: "ORDERED" });
+      try {
+        const adm = await openAs(browser, run, "admin");
+        try {
+          const page = adm.page;
+          const main = page.getByRole("main");
+          await page.goto(orgTarget(run, `/projects/${projectId}/quotation`));
+          await expect(main.getByTestId("quotation-status")).toHaveText("Ordered");
+          await expect(main.getByTestId("quotation-other-edit")).toHaveCount(0);
+          await expect(main.getByTestId("quotation-other-add-empty")).toHaveCount(0);
+        } finally {
+          await adm.ctx.close();
+        }
+      } finally {
+        await rgrSetQuotationState(projectId, { status: "DRAFT" });
+      }
+    } finally {
+      await restore();
+    }
+  });
+});
