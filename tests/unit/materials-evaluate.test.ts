@@ -1216,10 +1216,10 @@ describe("v6 fixture (Stage 40: doorCloser, framedDoorSeal, doorGlass, Glazed-17
     });
   }
 
-  // AC1: v6 has 35 formulas; profileL/I absent; 8 replacement ids present; doorCloser/framedDoorSeal/doorGlass added.
-  test("AC1: v6 has 35 formulas; profileL and profileI absent; corner sub-formulas and new door formulas present", () => {
+  // AC1: v6 has 36 formulas; profileL/I absent; 8 replacement ids present; doorCloser/framedDoorSeal/doorGlass/glassPane added.
+  test("AC1: v6 has 36 formulas; profileL and profileI absent; corner sub-formulas and new door formulas present", () => {
     const ids = (cloisonsV6 as { formulas: Array<{ id: string }> }).formulas.map((f) => f.id);
-    assert.equal(ids.length, 35, `expected 35, got ${ids.length}`);
+    assert.equal(ids.length, 36, `expected 36, got ${ids.length}`);
     assert.ok(!ids.includes("profileL"), "profileL must be removed in v6");
     assert.ok(!ids.includes("profileI"), "profileI must be removed in v6");
     for (const id of ["profileLBottom", "profileLLeftWallEdge", "profileLRightWallEdge", "profileLRightGlassCorner",
@@ -1230,6 +1230,10 @@ describe("v6 fixture (Stage 40: doorCloser, framedDoorSeal, doorGlass, Glazed-17
     assert.ok(ids.includes("doorCloser"), "doorCloser must be present in v6");
     assert.ok(ids.includes("framedDoorSeal"), "framedDoorSeal must be present in v6");
     assert.ok(ids.includes("doorGlass"), "doorGlass must be present in v6 (Batch 3 scope)");
+    // Batch 7 (Q-D68): glassPane is the last formula.
+    assert.equal(ids[ids.length - 1], "glassPane", "glassPane must be the last v6 formula");
+    const dg = (cloisonsV6 as { formulas: Array<{ id: string; quantity?: string }> }).formulas.find((f) => f.id === "doorGlass");
+    assert.equal(dg?.quantity, "max(0, cell.widthMm - 220) * max(0, cell.heightMm - 175) / 1000000", "doorGlass deducts 220 mm width and 175 mm height");
   });
 
   test("AC1: profileLBottom and profileIBottom carry no aggregation key (absent means pool)", () => {
@@ -1469,7 +1473,8 @@ describe("v6 fixture (Stage 40: doorCloser, framedDoorSeal, doorGlass, Glazed-17
         slot: "DOOR",
         grain: "CELL",
         unit: "m²",
-        quantity: "cell.widthMm * cell.heightMm / 1000000",
+        // The real v6 quantity (Q-D68): 220 mm off the width, 175 mm off the height, floored at 0.
+        quantity: "max(0, cell.widthMm - 220) * max(0, cell.heightMm - 175) / 1000000",
         materialMatch: { itemType: "DOOR" },
       }],
     };
@@ -1491,7 +1496,7 @@ describe("v6 fixture (Stage 40: doorCloser, framedDoorSeal, doorGlass, Glazed-17
       };
     }
 
-    // Single door cell: 1300 mm wide, 4000 mm tall. Area = 1300*4000/1000000 = 5.2 m².
+    // Single door cell: 1300 mm wide, 4000 mm tall. Quantity = (1300-220)*(4000-175)/1000000 = 4.131 m².
     function runDoorGlass(
       doorThicknessValue: string | number,
       candidates: import("../../lib/materials/match").MatchCandidate[],
@@ -1515,13 +1520,13 @@ describe("v6 fixture (Stage 40: doorCloser, framedDoorSeal, doorGlass, Glazed-17
       });
     }
 
-    test("AC1a: doorThickness 10 matches DOOR item with doorThickness '10'; bills cell area in m²", () => {
+    test("AC1a: doorThickness 10 matches DOOR item with doorThickness '10'; bills the deducted cell area in m²", () => {
       const r = runDoorGlass("10", [doorGlassCandidate("10")]);
       const lines = r.rawLines.filter((l) => l.formulaId === "doorGlass");
       assert.equal(lines.length, 1, "must produce exactly 1 doorGlass line");
       assert.equal(lines[0].code, "DOOR-GLASS-10", "code must be the matched item code");
       assert.equal(lines[0].unit, "m²", "unit must be m²");
-      assert.ok(Math.abs(lines[0].requirement - 5.2) < 1e-9, `requirement must be 5.2 m², got ${lines[0].requirement}`);
+      assert.ok(Math.abs(lines[0].requirement - 4.131) < 1e-9, `requirement must be 4.131 m², got ${lines[0].requirement}`);
       assert.equal(lines[0].slot, "DOOR", "slot must be DOOR (not GLASS)");
       assert.equal(lines[0].viaMatch, true, "viaMatch must be true");
       assert.equal(r.collector.hasAny(), false, "no problems expected");
@@ -1628,5 +1633,120 @@ describe("v6 fixture (Stage 40: doorCloser, framedDoorSeal, doorGlass, Glazed-17
     const g17SealQty = g17List.find((l) => l.code === "BK-ACOUSTIC-SEAL")?.quantity ?? 0;
     assert.ok(Math.abs(id1SealQty - g17SealQty) < 1e-9, `Seal quantity must match: ID1=${id1SealQty} Glazed-17=${g17SealQty}`);
     assert.ok(g17SealQty > 0, "BK-ACOUSTIC-SEAL quantity must be positive");
+  });
+});
+
+// ─── Stage 40 Batch 7 (Q-D68): glassPane and the doorGlass deductions in v6 ─────────────
+
+describe("v6 glassPane and doorGlass deductions (Stage 40 Batch 7, Q-D68)", () => {
+  const v6 = cloisonsV6 as unknown as FormulaSetBody;
+  // Real v6 formulas only (glassPane, doorGlass), so the assertions read the shipped quantities.
+  const fs: FormulaSetBody = {
+    schemaVersion: 2,
+    slots: { GLASS: { role: "glass", requiredParams: [] }, DOOR: { role: "door", requiredParams: [] } },
+    formulas: (v6.formulas ?? []).filter((f) => f.id === "glassPane" || f.id === "doorGlass"),
+  } as FormulaSetBody;
+  const fld = (key: string) => ({ key, label: key, type: "field", required: true, basic: true });
+  const snapshot: ConfigSnapshot = {
+    takenAt: "2026-12-05T00:00:00.000Z",
+    componentTypes: [
+      { id: "ct-glass", code: "GLASS", name: "GLASS", active: true, fieldsSchema: [fld("glassType"), fld("thickness")] as never, fieldOptionsConfig: {} },
+      { id: "ct-door", code: "DOOR", name: "DOOR", active: true, fieldsSchema: [fld("doorThickness")] as never, fieldOptionsConfig: {} },
+    ],
+  };
+  type Cand = import("../../lib/materials/match").MatchCandidate;
+  const glassItem = (code: string, glassType: string, thickness: string): Cand =>
+    ({ code, componentTypeId: "ct-glass", measurementUnit: "m²", active: true, rows: { glassType, thickness } });
+  const doorItem: Cand = { code: "DOOR-GLASS-10", componentTypeId: "ct-door", measurementUnit: "m²", active: true, rows: { doorThickness: "10" } };
+  const selGlass = (glassType = "ID1", thickness = "12.76") => ({ id: "sel-glass", componentTypeId: "ct-glass", config: { glassType, thickness } });
+  const selDoor = { id: "sel-door", componentTypeId: "ct-door", config: { doorThickness: "10" } };
+
+  function run(w: number, h: number, sections: unknown[], selections: unknown[], inventory: Cand[]) {
+    return buildMaterials({
+      formulaSetBody: fs,
+      snapshot,
+      floors: [{ id: "f1", label: "Floor 1", rooms: [{ id: "r1", label: "Room 1", isClosed: true,
+        sides: [plainSide("s0"), partitionSide("s1", "p1"), plainSide("s2")],
+        partitions: [{ id: "p1", label: "Wall 1", widthMm: w, heightMm: h, design: { schemaVersion: 2, sections } }] }] }],
+      selections: selections as never,
+      inventory,
+    });
+  }
+  const lines = (r: ReturnType<typeof run>, id: string) => r.rawLines.filter((l) => l.formulaId === id);
+  const unresolved = (r: ReturnType<typeof run>, id: string) =>
+    r.collector.report().problems.filter((p) => p.kind === "UNRESOLVED_MATCH" && p.locus?.formulaId === id);
+  const glassOnly = (w: number, h: number) => [{ widthMm: w, cells: [{ heightMm: h, selectionId: "sel-glass" }] }];
+
+  test("AC2: 1200 x 2400 glass partition bills 2.88 m2 exactly on the matching GLASS item", () => {
+    const r = run(1200, 2400, glassOnly(1200, 2400), [selGlass()], [glassItem("GL-ID1-12.76", "ID1", "12.76")]);
+    const l = lines(r, "glassPane");
+    assert.equal(l.length, 1);
+    assert.equal(l[0].code, "GL-ID1-12.76");
+    assert.equal(l[0].unit, "m²");
+    assert.equal(l[0].slot, "GLASS");
+    assert.ok(Math.abs(l[0].requirement - 2.88) < 1e-9, `got ${l[0].requirement}`);
+    assert.equal(l[0].viaMatch, true);
+    assert.equal(r.collector.hasAny(), false);
+  });
+
+  test("AC2: 3000 x 2400 partition with a 900 x 2100 door cell bills glassPane 7.2 and doorGlass 1.309", () => {
+    const sections = [
+      { widthMm: 2100, cells: [{ heightMm: 2400, selectionId: "sel-glass" }] },
+      { widthMm: 900, cells: [{ heightMm: 2100, selectionId: "sel-door" }, { heightMm: 300, selectionId: "sel-glass" }] },
+    ];
+    const r = run(3000, 2400, sections, [selGlass(), selDoor], [glassItem("GL-ID1-12.76", "ID1", "12.76"), doorItem]);
+    assert.ok(Math.abs(lines(r, "glassPane").reduce((a, l) => a + l.requirement, 0) - 7.2) < 1e-9);
+    const dg = lines(r, "doorGlass");
+    assert.equal(dg.length, 1);
+    assert.ok(Math.abs(dg[0].requirement - 1.309) < 1e-9, `got ${dg[0].requirement}`);
+    assert.equal(r.collector.hasAny(), false);
+  });
+
+  test("AC3: no GLASS item for the Selection's type + thickness gives UNRESOLVED_MATCH naming glassPane", () => {
+    const r = run(1200, 2400, glassOnly(1200, 2400), [selGlass()], [glassItem("GL-ID1-10", "ID1", "10")]);
+    assert.equal(lines(r, "glassPane").length, 0);
+    assert.equal(unresolved(r, "glassPane").length, 1);
+  });
+
+  test("AC3: a Glazed-17 17.52 Selection matches only its own item", () => {
+    const inv = [glassItem("GL-ID1-12.76", "ID1", "12.76"), glassItem("GL-G17-17.52", "Glazed-17", "17.52")];
+    const r = run(1000, 2000, glassOnly(1000, 2000), [selGlass("Glazed-17", "17.52")], inv);
+    const l = lines(r, "glassPane");
+    assert.equal(l.length, 1);
+    assert.equal(l[0].code, "GL-G17-17.52");
+    assert.ok(Math.abs(l[0].requirement - 2) < 1e-9);
+  });
+
+  test("AC3: a partition with no GLASS cell bills no glassPane", () => {
+    const sections = [{ widthMm: 900, cells: [{ heightMm: 2100, selectionId: "sel-door" }] }];
+    const r = run(900, 2100, sections, [selDoor], [doorItem]);
+    assert.equal(lines(r, "glassPane").length, 0);
+    assert.equal(unresolved(r, "glassPane").length, 0);
+  });
+
+  const doorOnly = (w: number, cells: number[]) =>
+    run(w, 2400, [{ widthMm: w, cells: cells.map((h) => ({ heightMm: h, selectionId: "sel-door" })) }], [selDoor], [doorItem]);
+
+  test("AC4: door glass deducts 220 x 175: 900 x 2100 = 1.309 and 1000 x 2400 = 1.7355 (max() evaluates)", () => {
+    const a = lines(doorOnly(900, [2100]), "doorGlass");
+    assert.ok(Math.abs(a[0].requirement - 1.309) < 1e-9, `got ${a[0].requirement}`);
+    const b = lines(doorOnly(1000, [2400]), "doorGlass");
+    assert.ok(Math.abs(b[0].requirement - 1.7355) < 1e-9, `got ${b[0].requirement}`);
+  });
+
+  test("AC4: the max(0, ...) guard floors a 200 mm wide door cell at 0, never negative", () => {
+    const r = doorOnly(200, [2100]);
+    const dg = lines(r, "doorGlass");
+    assert.equal(r.collector.hasAny(), false);
+    assert.ok(dg.every((l) => l.requirement === 0), `got ${dg.map((l) => l.requirement).join(",")}`);
+  });
+
+  test("AC4: a transom door uses its own cell height, not the partition height", () => {
+    // Door cell 2100 under a 300 transom in a 2400 partition: (900-220)*(2100-175)/1e6 = 1.309.
+    const sections = [{ widthMm: 900, cells: [{ heightMm: 2100, selectionId: "sel-door" }, { heightMm: 300, selectionId: "sel-glass" }] }];
+    const r = run(900, 2400, sections, [selGlass(), selDoor], [glassItem("GL-ID1-12.76", "ID1", "12.76"), doorItem]);
+    const dg = lines(r, "doorGlass");
+    assert.equal(dg.length, 1);
+    assert.ok(Math.abs(dg[0].requirement - 1.309) < 1e-9, `got ${dg[0].requirement}`);
   });
 });

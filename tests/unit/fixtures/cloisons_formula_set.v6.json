@@ -277,7 +277,7 @@
       "slot": "DOOR",
       "unit": "m²",
       "grain": "CELL",
-      "quantity": "cell.widthMm * cell.heightMm / 1000000",
+      "quantity": "max(0, cell.widthMm - 220) * max(0, cell.heightMm - 175) / 1000000",
       "materialMatch": {
         "itemType": "DOOR"
       }
@@ -415,6 +415,16 @@
       "grain": "PARTITION",
       "quantity": "2*(ceil(partition.heightMm/3000) - 1) + 2*(ceil(partition.widthMm/3000) - 1)",
       "materialCode": "{param.straightConnectorCode}"
+    },
+    {
+      "id": "glassPane",
+      "slot": "GLASS",
+      "unit": "m²",
+      "grain": "PARTITION",
+      "quantity": "partition.widthMm * partition.heightMm / 1000000",
+      "materialMatch": {
+        "itemType": "GLASS"
+      }
     }
   ],
   "schemaVersion": 2

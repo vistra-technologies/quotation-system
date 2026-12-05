@@ -482,5 +482,9 @@ describe("Stage 39 aggregation (Unit AC2)", () => {
   test("the v6 Cloisons fixture validates (Stage 40: doorCloser, framedDoorSeal, doorGlass, doorThickness param)", () => {
     const r = validateFormulaSetBody(cloisonsV6);
     assert.equal(r.ok, true, errs(r).join("; "));
+    const fs = (cloisonsV6 as unknown as { formulas: Array<{ id: string; quantity?: string }> }).formulas;
+    assert.equal(fs.length, 36, "Q-D68: v6 has 36 formulas");
+    assert.equal(fs[fs.length - 1].id, "glassPane");
+    assert.equal(fs.find((f) => f.id === "doorGlass")?.quantity, "max(0, cell.widthMm - 220) * max(0, cell.heightMm - 175) / 1000000");
   });
 });

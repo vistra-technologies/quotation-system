@@ -255,7 +255,7 @@ test("J6: formula set author → assign → new version → assign → what pinn
         }, "v4 v5-shape reported room");
         expect((await recompute(p4.project.id)).materialList, "Recompute keeps the v4 quantities").toEqual(k4.materialList);
 
-        // Batch 2 AC3: v5 = Stage 40 v6 body (35 formulas: doorCloser, framedDoorSeal, doorGlass).
+        // Batch 2 AC3: v5 = Stage 40 v6 body (36 formulas: doorCloser, framedDoorSeal, doorGlass, glassPane).
         // DOOR-CLOSER and FRAMED-DOOR-SEAL are hardcoded codes with no inventory item in the throwaway org.
         // Submit Design with a door cell is refused with UNRESOLVED_CODE for each.
         const rv5 = await sa.post(`${SA}/formula-sets/${v4!.id}/version`, { data: {} });
@@ -323,7 +323,10 @@ test("J6: formula set author → assign → new version → assign → what pinn
         const calc10 = await readCalc(admin, org.slug, p5.project.id);
         const line10 = calc10.materialList.find((l) => l.code === dg10);
         expect(line10, "door glass for thickness 10 bills as its own line").toBeTruthy();
-        expect(line10).toMatchObject({ unit: "m²", requirement: 6, quantity: 6 }); // the 2000 x 3000 door cell, 6 m2
+        expect(line10).toMatchObject({ unit: "m²" });
+        // Q-D68: the 2000 x 3000 door cell bills (2000 - 220) x (3000 - 175) / 1e6 = 5.0285 m2 (exact, not whole packs)
+        expect(line10!.requirement).toBeCloseTo(5.0285, 6);
+        expect(line10!.quantity).toBeCloseTo(5.0285, 6);
         expect(calc10.materialList.find((l) => l.code === "DOOR-CLOSER")).toMatchObject({ quantity: 1 });
         expect(calc10.materialList.find((l) => l.code === "FRAMED-DOOR-SEAL")).toMatchObject({ quantity: 1 });
         // thickness 12 with no 12 item: UNRESOLVED_MATCH again; adding the 12 item resolves it and bills only that item
@@ -334,8 +337,29 @@ test("J6: formula set author → assign → new version → assign → what pinn
         const submitted12 = await admin.post(B(`/projects/${p5.project.id}/submit-design`), { data: {} });
         expect(submitted12.status(), await submitted12.text()).toBe(200);
         const calc12 = await readCalc(admin, org.slug, p5.project.id);
-        expect(calc12.materialList.find((l) => l.code === dg12)).toMatchObject({ unit: "m²", requirement: 6 });
+        const line12 = calc12.materialList.find((l) => l.code === dg12);
+        expect(line12).toMatchObject({ unit: "m²" });
+        expect(line12!.requirement).toBeCloseTo(5.0285, 6);
         expect(calc12.materialList.find((l) => l.code === dg10), "the 10 item is not billed for a 12 door").toBeUndefined();
+
+        // Stage 40 Batch 7 (Q-D68): glassPane bills the whole partition (width x height) on a GLASS item matched by
+        // Glass type + Thickness. A glass-only 2000 x 3000 wall: no GLASS item gives UNRESOLVED_MATCH, then the item bills 6 m2.
+        const p6 = await json<{ project: { id: string; formulaSetId: string } }>(await admin.post(B("/projects"), { data: { name: `${run.prefix}j6-p6`, currency: "AED", projectLocation: "Dubai UAE" } }), 201);
+        expect(p6.project.formulaSetId).toBe(v5.id);
+        const { partitionIds: [p6WallId] } = await buildRoom(admin, org.slug, run.prefix, p6.project.id, [PLAIN, wallOf(2000, 3000), PLAIN]);
+        const gs6 = await addSelection(admin, org.slug, p6.project.id, "GLASS", `${run.prefix}J6 Glass 6`, glassCfg(glass));
+        await json(await admin.patch(B(`/partitions/${p6WallId}`), { data: { heightMm: 3000, design: designOf([[2000, [[3000, gs6]]]]) } }));
+        const refused6 = await refused(await admin.post(B(`/projects/${p6.project.id}/submit-design`), { data: {} }));
+        expect(refused6.problems.some((p) => p.kind === "UNRESOLVED_MATCH" && p.locus?.formulaId === "glassPane"), "no GLASS item for ID1 / 12").toBe(true);
+        const glassTypeId = await typeIdIn(admin, org.slug, "GLASS");
+        const paneCode = `${run.prefix}j6-pane`.toUpperCase();
+        const paneRes = await admin.post(B("/inventory"), { data: { code: paneCode, name: `${paneCode} name`, measurementUnit: "m²", perUnitQuantity: 1, soldInWholePacks: false, componentTypeId: glassTypeId, attributes: { glassType: "ID1", thickness: "12" }, active: true } });
+        expect(paneRes.status(), await paneRes.text()).toBe(201);
+        const submitted6 = await admin.post(B(`/projects/${p6.project.id}/submit-design`), { data: {} });
+        expect(submitted6.status(), await submitted6.text()).toBe(200);
+        const pane = (await readCalc(admin, org.slug, p6.project.id)).materialList.find((l) => l.code === paneCode);
+        expect(pane, "the matched GLASS item bills the whole partition").toBeTruthy();
+        expect(pane).toMatchObject({ unit: "m²", requirement: 6, quantity: 6 });
       },
       globalStateFailuresFile(run.storageDir),
     );
