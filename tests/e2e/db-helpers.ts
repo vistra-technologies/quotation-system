@@ -223,6 +223,10 @@ export async function rgrInsertCalculation(projectId: string): Promise<void> {
 export async function countQuotations(projectId: string): Promise<number> {
   return runDbOp<number>("countQuotations", { projectId });
 }
+/** Read-only: how many history copies a project's quotation has (Stage 41). */
+export async function countQuotationSnapshots(projectId: string): Promise<number> {
+  return runDbOp<number>("countQuotationSnapshots", { projectId });
+}
 /** Sets a quotation's first line unit price (and amount) directly; Test Org / rgr- orgs only (Stage 38). */
 export async function rgrSetQuotationLineUnitPrice(projectId: string, unitPrice: string): Promise<void> {
   runDbOp("rgr:setQuotationLineUnitPrice", { projectId, unitPrice });

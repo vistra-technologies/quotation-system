@@ -33,7 +33,7 @@ import { isHydrated } from "../pages/collect";
 import { pillState } from "../journeys/journey-helpers";
 import { ok } from "./design-helpers";
 import { body, priceItems, materialCodes, setOtherItems, submittedWall, distributorWall, type PriceRow } from "./quotation-helpers";
-import { countQuotations, rgrSetProjectStatus, rgrSetQuotationState } from "../../e2e/db-helpers";
+import { countQuotations, countQuotationSnapshots, rgrSetProjectStatus, rgrSetQuotationState } from "../../e2e/db-helpers";
 
 covers("GET /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation");
 covers("POST /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation");
@@ -45,6 +45,9 @@ covers("PATCH /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/lines");
 covers("POST /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/other-items");
 covers("PATCH /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/other-items/[rowId]");
 covers("DELETE /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/other-items/[rowId]");
+covers("POST /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/snapshots");
+covers("GET /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/snapshots");
+covers("GET /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/snapshots/[revision]");
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -1151,6 +1154,18 @@ registerNegatives([
     path: () => QPATH(GHOST, `/other-items/${GHOST}`), unknownId: () => QPATH(GHOST, `/other-items/${GHOST}`), foreignId: foreignQ(`/other-items/${GHOST}`),
   },
   {
+    key: "POST /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/snapshots", method: "POST", permission: "QUOTE", ...noJson,
+    path: () => QPATH(GHOST, "/snapshots"), unknownId: () => QPATH(GHOST, "/snapshots"), foreignId: foreignQ("/snapshots"),
+  },
+  {
+    key: "GET /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/snapshots", method: "GET", permission: "QUOTE",
+    path: () => QPATH(GHOST, "/snapshots"), unknownId: () => QPATH(GHOST, "/snapshots"), foreignId: foreignQ("/snapshots"),
+  },
+  {
+    key: "GET /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/snapshots/[revision]", method: "GET", permission: "QUOTE",
+    path: () => QPATH(GHOST, "/snapshots/1"), unknownId: () => QPATH(GHOST, "/snapshots/1"), foreignId: foreignQ("/snapshots/1"),
+  },
+  {
     key: "POST /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/renew", method: "POST", permission: "EXTEND_QUOTE", ...noJson,
     path: () => QPATH(GHOST, "/renew"), unknownId: () => QPATH(GHOST, "/renew"), foreignId: foreignQ("/renew"),
   },
@@ -1804,6 +1819,163 @@ test.describe("quotation page Other editing (Stage 41 Batch 2)", () => {
       } finally {
         await rgrSetQuotationState(projectId, { status: "DRAFT" });
       }
+    } finally {
+      await restore();
+    }
+  });
+});
+
+// ─── quotation history (Stage 41 Batch 3, Q-D76, S41-4 to S41-8) ─────────────────────────────────────────────
+// In THIS file because a quotation needs Test Org item prices (ONE-WORKER RULE above).
+
+type SnapItem = { id: string; revision: number; quotationNumber: number; number: string; createdAt: string; createdByName: string; currency: string; grandTotal: string; validUntil: string };
+type SnapBody = {
+  formatVersion: number;
+  header: { orgName: string; projectName: string; projectNumber: number; projectLocation: string | null; preparedBy: string | null; company: string | null; endClient: string | null };
+  quotation: { number: string; currency: string; lines: Array<Record<string, unknown>>; totals: Totals; extraCharges: { label: string; amount: string }[]; validUntil: string };
+  componentTypes: { code: string; name: string }[];
+  kpis: { glassM2: number; glassTypes: number; doors: number; doorTypes: number } | null;
+};
+type SnapFull = SnapItem & { body: SnapBody };
+const snapUrl = (url: (p: string) => string, projectId: string, tail = "") => url(`/projects/${projectId}/quotation/snapshots${tail}`);
+const listSnaps = async (g: { get: (u: string) => Promise<APIResponse> }, u: string) => (await body<{ snapshots: SnapItem[] }>(await g.get(u), 200)).snapshots;
+
+test.describe("quotation history (Stage 41 Batch 3)", () => {
+  test("L7, D7, D8, D10, S41-5: export saves a server-built frozen copy; unchanged re-export is 200 with no new row; a change is revision + 1; the copy never moves", async ({ as, f, url, run, ledger }) => {
+    test.setTimeout(300_000);
+    const projectId = await distributorWall(f, as, url, run, ledger);
+    const codes = await materialCodes(as.admin, url, projectId);
+    const { restore } = await priceItems(as.admin, url, codes, "AED");
+    try {
+      const dist = as.distributor; // QUOTE only: D10, anyone who can open the quotation can export and read history
+      const q0 = await quotation(await as.admin.post(qUrl(url, projectId)), 201);
+      const list = snapUrl(url, projectId);
+      expect(await listSnaps(dist, list)).toEqual([]);
+
+      // 201: a body built on the server; the client sends nothing the server could take as content
+      const r1 = await dist.post(list, { data: { revision: 99, body: { formatVersion: 1, evil: true }, contentHash: "x", createdByName: "Mallory" } });
+      const raw1 = await r1.text();
+      expect(r1.status(), raw1).toBe(201);
+      expect(raw1).not.toContain("Mallory");
+      expect(raw1).not.toContain("evil");
+      const s1 = (JSON.parse(raw1) as { snapshot: SnapFull }).snapshot;
+      const me = await body<{ name: string; username: string }>(await dist.get(url("/me")), 200);
+      expect(s1).toMatchObject({ revision: 1, number: q0.number, quotationNumber: q0.quotationNumber, currency: "AED", grandTotal: q0.totals.grandTotal, createdByName: me.name.trim() !== "" ? me.name : me.username });
+      expect(s1.body.formatVersion).toBe(1);
+      expect(s1.body.header).toMatchObject({ projectNumber: expect.any(Number), projectLocation: "Dubai, UAE" });
+      expect(s1.body.quotation).toMatchObject({ number: q0.number, currency: "AED", validUntil: q0.validUntil });
+      expect(s1.body.quotation.lines).toHaveLength(q0.lines.length);
+      expect(s1.body.quotation.totals.grandTotal).toBe(q0.totals.grandTotal);
+      // Q-D78: the Glass and Doors tile figures are in the body
+      expect(s1.body.kpis).toMatchObject({ glassM2: expect.any(Number), glassTypes: expect.any(Number), doors: expect.any(Number), doorTypes: expect.any(Number) });
+      expect(s1.body.kpis!.glassM2).toBeGreaterThan(0);
+      expect(s1.body.componentTypes.length).toBeGreaterThan(0);
+      // Q-D34: the staff price range never enters a copy that an external user can read
+      for (const k of ["defaultPrice", "minPrice", "allowAbove", "sourceQuantity"]) expect(raw1, k).not.toContain(`"${k}"`);
+
+      // unchanged: 200, the same copy, no new row
+      const r2 = await dist.post(list);
+      expect(r2.status(), await r2.text()).toBe(200);
+      expect(((await r2.json()) as { snapshot: SnapFull }).snapshot).toEqual(s1);
+      expect(await listSnaps(dist, list)).toHaveLength(1);
+      expect(await countQuotationSnapshots(projectId)).toBe(1);
+
+      // a quotation change (admin sets an extra charge): revision 2, revision 1 does not move
+      const patched = await quotation(
+        await as.admin.patch(qUrl(url, projectId), { data: { extraCharges: [{ label: "Transport", amount: "7.00" }, { label: "Installation", amount: "0.00" }] } }),
+      );
+      const s2 = (await body<{ snapshot: SnapFull }>(await dist.post(list), 201)).snapshot;
+      expect(s2.revision).toBe(2);
+      expect(s2.grandTotal).toBe(patched.totals.grandTotal);
+      expect(s2.grandTotal).not.toBe(s1.grandTotal);
+      expect(s2.body.quotation.extraCharges[0]).toMatchObject({ label: "Transport", amount: "7.00" });
+
+      // list: newest first, list columns only (D7), never the body
+      const items = await listSnaps(dist, list);
+      expect(items.map((i) => i.revision)).toEqual([2, 1]);
+      expect(Object.keys(items[0]).sort()).toEqual(["createdAt", "createdByName", "currency", "grandTotal", "id", "number", "quotationNumber", "revision", "validUntil"]);
+      // one revision: the full copy, equal to what the export returned
+      expect((await body<{ snapshot: SnapFull }>(await dist.get(snapUrl(url, projectId, "/1")), 200)).snapshot).toEqual(s1);
+
+      // D8: later project edits never change a copy; the edit itself is new content (header) so the next export is revision 3
+      const renamed = `${run.prefix}Renamed ${Date.now() % 100000}`;
+      const edit = await as.admin.patch(url(`/projects/${projectId}`), { data: { name: renamed } });
+      expect(edit.status(), await edit.text()).toBe(200);
+      expect((await body<{ snapshot: SnapFull }>(await dist.get(snapUrl(url, projectId, "/1")), 200)).snapshot.body.header.projectName).not.toBe(renamed);
+      const s3 = (await body<{ snapshot: SnapFull }>(await dist.post(list), 201)).snapshot;
+      expect([s3.revision, s3.body.header.projectName]).toEqual([3, renamed]);
+
+      // unknown and malformed revisions: 404
+      for (const rev of ["4", "0", "-1", "1.5", "abc", "99999999999"]) {
+        expect((await dist.get(snapUrl(url, projectId, `/${rev}`))).status(), `revision ${rev}`).toBe(404);
+      }
+      expect(await body(await dist.get(snapUrl(url, projectId, "/4")), 404)).toMatchObject({ code: "NO_REVISION" });
+
+      // L7: Reset keeps the copies (and the quotation); the project delete removes them
+      const reset = await as.admin.post(url(`/projects/${projectId}/reset`));
+      expect(reset.status(), await reset.text()).toBe(200);
+      expect((await listSnaps(as.admin, list)).map((i) => i.revision)).toEqual([3, 2, 1]);
+      expect(await countQuotationSnapshots(projectId)).toBe(3);
+      const del = await as.admin.delete(url(`/projects/${projectId}`));
+      expect(del.status(), await del.text()).toBe(200);
+      expect(await countQuotationSnapshots(projectId)).toBe(0);
+      expect(await countQuotations(projectId)).toBe(0);
+    } finally {
+      await restore();
+    }
+  });
+
+  test("S41-4: parallel exports never 500 and never duplicate a revision, including one racing a quotation change", async ({ as, f, url }) => {
+    test.setTimeout(300_000);
+    const projectId = await submittedWall(f, as, url);
+    const codes = await materialCodes(as.admin, url, projectId);
+    const { restore } = await priceItems(as.admin, url, codes, "AED");
+    try {
+      await quotation(await as.admin.post(qUrl(url, projectId)), 201);
+      const list = snapUrl(url, projectId);
+      // same content twice at once: one copy, one 201 and one 200, same revision
+      const same = await Promise.all([as.member.post(list), as.member.post(list)]);
+      const sameBodies = await Promise.all(same.map(async (r) => ({ status: r.status(), snapshot: ((await r.json()) as { snapshot: SnapItem }).snapshot })));
+      expect(sameBodies.map((b) => b.status).sort()).toEqual([200, 201]);
+      expect([sameBodies[0].snapshot.revision, sameBodies[1].snapshot.revision]).toEqual([1, 1]);
+      expect(await countQuotationSnapshots(projectId)).toBe(1);
+
+      // a change racing two exports: whichever order the lock gives, no 5xx, revisions unique and contiguous
+      const change = { data: { extraCharges: [{ label: "Transport", amount: "3.00" }, { label: "Installation", amount: "0.00" }] } };
+      const racing = await Promise.all([as.admin.patch(qUrl(url, projectId), change), as.member.post(list), as.member.post(list)]);
+      expect(racing[0].status(), await racing[0].text()).toBe(200);
+      for (const r of racing.slice(1)) expect([200, 201], await r.text()).toContain(r.status());
+      // one more export captures the change if no racer did; then the list is 1..n, newest first
+      await as.member.post(list);
+      const revs = (await listSnaps(as.member, list)).map((i) => i.revision);
+      expect(revs).toEqual([...revs].sort((a, b) => b - a));
+      expect([...revs].sort((a, b) => a - b)).toEqual(revs.map((_, i) => i + 1));
+      expect(revs.length).toBeGreaterThanOrEqual(2);
+      expect(revs.length).toBeLessThanOrEqual(3);
+      // the latest copy is the stored quotation as it is now
+      const now = await quotation(await as.member.get(qUrl(url, projectId)));
+      const latest = (await body<{ snapshot: SnapFull }>(await as.member.get(snapUrl(url, projectId, `/${revs[0]}`)), 200)).snapshot;
+      expect(latest.grandTotal).toBe(now.totals.grandTotal);
+    } finally {
+      await restore();
+    }
+  });
+
+  test("Q-D53: an incomplete quotation (an unpriced line) cannot be exported: 422 INCOMPLETE, nothing saved; no quotation is 404 NO_QUOTATION", async ({ as, f, url }) => {
+    test.setTimeout(240_000);
+    const fresh = await f.project();
+    expect(await body(await as.member.post(snapUrl(url, fresh.id)), 404)).toMatchObject({ code: "NO_QUOTATION" });
+    expect(await body(await as.member.get(snapUrl(url, fresh.id)), 404)).toMatchObject({ code: "NO_QUOTATION" });
+
+    const projectId = await submittedWall(f, as, url);
+    const codes = await materialCodes(as.admin, url, projectId);
+    const { restore } = await priceItems(as.admin, url, codes, "AED", [codes[codes.length - 1]]);
+    try {
+      const q = await quotation(await as.member.post(qUrl(url, projectId)), 201);
+      expect(q.totals.incomplete).toBe(true);
+      expect(await body(await as.member.post(snapUrl(url, projectId)), 422)).toMatchObject({ code: "INCOMPLETE" });
+      expect(await listSnaps(as.member, snapUrl(url, projectId))).toEqual([]);
+      expect(await countQuotationSnapshots(projectId)).toBe(0);
     } finally {
       await restore();
     }

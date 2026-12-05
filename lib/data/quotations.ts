@@ -168,7 +168,7 @@ export async function lockRow(tx: Tx, table: "Quotation" | "Project", id: string
  * is a plain column (B3-2), so a removed user is simply not found: null, and the page falls back to the project's
  * creator. One indexed primary-key read per quotation view.
  */
-async function creatorName(db: Tx | typeof prisma, organizationId: string, userId: string | null): Promise<string | null> {
+export async function creatorName(db: Tx | typeof prisma, organizationId: string, userId: string | null): Promise<string | null> {
   if (!userId) return null;
   const u = await db.user.findFirst({ where: { id: userId, organizationId }, select: { name: true, username: true } });
   if (!u) return null;

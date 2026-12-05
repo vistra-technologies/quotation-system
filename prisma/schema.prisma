@@ -66,6 +66,7 @@ model Organization {
   projectCalculations     ProjectCalculation[]
   // Stage 38
   quotations              Quotation[]
+  quotationSnapshots      QuotationSnapshot[]
 }
 
 // ────────────────────────────────────────────────────────────
@@ -369,9 +370,9 @@ model ComponentTypeOrgConfig {
   componentTypeId    String        @unique
   componentType      ComponentType @relation(fields: [componentTypeId], references: [id])
   // JSONB shape: { [fieldKey]: { options: string[] } | { valueMap: Record<parentValue, string[]> } }
-  fieldOptionsConfig Json
+  fieldOptionsConfig Json               @default("{}")
   createdAt          DateTime      @default(now())
-  updatedAt          DateTime      @updatedAt
+  updatedAt          DateTime      @default(now()) @updatedAt
 
   @@unique([organizationId, componentTypeId])
 }
@@ -458,12 +459,15 @@ model Project {
   calculation          ProjectCalculation?
   // Stage 40 Batch 4: Other-section items stored as JSONB on the project (S40-D4/D5/D8).
   extraItems           Json      @default("[]")
-  extraItemsUpdatedAt  DateTime?
+  extraItemsUpdatedAt  DateTime? @db.Timestamptz(3)
   // Stage 38: deleted with the project (Cascade); one per project in the UI, schema keeps projectId non-unique (S38-D2).
   quotations           Quotation[]
+  // Stage 41 Batch 3: history copies of the quotation, deleted with the project (explicit first, S41-7).
+  quotationSnapshots   QuotationSnapshot[]
 
   @@unique([organizationId, projectNumber])
   @@unique([externalCompanyId, companyProjectNumber])
+  @@index([organizationId, inquiryId])
 }
 
 // ────────────────────────────────────────────────────────────
@@ -691,6 +695,8 @@ model Selection {
   orderIndex      Int
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
+
+  @@index([organizationId, projectId])
 }
 
 // ────────────────────────────────────────────────────────────
@@ -711,7 +717,7 @@ model FormulaSet {
   body        Json
   publishedAt DateTime?
   createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  updatedAt   DateTime  @default(now()) @updatedAt
 
   activeForOrgs   Organization[]
   pinnedProjects  Project[]
@@ -747,7 +753,7 @@ model ProjectCalculation {
   materialList   Json         @default("[]")
   materialByRoom Json         @default("[]")
   createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
+  updatedAt      DateTime     @default(now()) @updatedAt
 
   @@index([organizationId])
 }
@@ -784,6 +790,36 @@ model Quotation {
   createdAt               DateTime     @default(now())
   updatedAt               DateTime     @updatedAt
 
+  snapshots               QuotationSnapshot[]
+
   @@unique([organizationId, quotationNumber])
   @@index([organizationId, projectId])
+}
+
+// Stage 41 Batch 3 (Q-D76, S41-4): one frozen copy per distinct PDF export. `revision` is 1.. per quotation, allocated
+// max + 1 under the quotation row lock (the unique index is only the safety net). `body` is the server-built PDF input plus
+// the Glass and Doors KPI figures, with a `formatVersion` key (lib/quotation/snapshot.ts); list reads never select it.
+// `createdByUserId` is a plain id (no FK) and `createdByName` the name at export time, so a user delete changes nothing.
+// Deleted with its quotation (Cascade) and explicitly first by the project and org deletes (S41-7); a project Reset keeps it.
+model QuotationSnapshot {
+  id              String       @id @default(uuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id])
+  projectId       String
+  project         Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  quotationId     String
+  quotation       Quotation    @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  quotationNumber Int
+  revision        Int
+  createdAt       DateTime     @default(now())
+  createdByUserId String?
+  createdByName   String
+  currency        String
+  grandTotal      Decimal
+  validUntil      DateTime
+  contentHash     String
+  body            Json
+
+  @@unique([quotationId, revision])
+  @@index([organizationId, quotationId, createdAt])
 }

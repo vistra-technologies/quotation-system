@@ -158,6 +158,11 @@ async function main() {
         const { projectId } = input as { projectId: string };
         return db.quotation.count({ where: { projectId } });
       }
+      case "countQuotationSnapshots": {
+        // Read-only: history copies of one project (Stage 41: kept by Reset, removed with the project).
+        const { projectId } = input as { projectId: string };
+        return db.quotationSnapshot.count({ where: { projectId } });
+      }
       case "setQuotationLineUnitPrice": {
         // Test-only (rgr: scoped, keyed by projectId): sets the FIRST line's unit price (and its amount) without the
         // line-edit route (Batch 5), so the "edited line" gates can be exercised. Test Org / rgr- orgs only.

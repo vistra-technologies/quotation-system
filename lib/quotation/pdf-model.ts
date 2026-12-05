@@ -94,7 +94,13 @@ export interface QuotationPdfInput {
 
 const clean = stripLongDashes;
 
-export function buildQuotationPdf(q: QuotationDto, ctx: QuotationPdfContext, labels: QuotationPdfLabels): QuotationPdfInput {
+/** The slice of the quotation the PDF reads: a live `QuotationDto` and a frozen history copy both satisfy it (Stage 41). */
+export type PdfQuotation = Pick<
+  QuotationDto,
+  "number" | "currency" | "lines" | "extraCharges" | "discountType" | "discount" | "taxPercent" | "totals" | "createdAt" | "validUntil"
+>;
+
+export function buildQuotationPdf(q: PdfQuotation, ctx: QuotationPdfContext, labels: QuotationPdfLabels): QuotationPdfInput {
   if (q.totals.incomplete) throw new Error("Cannot generate PDF while quotation has unpriced lines.");
 
   let n = 0;

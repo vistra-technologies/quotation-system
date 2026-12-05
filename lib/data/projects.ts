@@ -11,6 +11,7 @@ import { matchCandidatesFrom } from "@/lib/materials/match";
 import { loadConfigSnapshot } from "@/lib/config-snapshot";
 import { resolveFormulaSetPin } from "@/lib/data/formula-pin";
 import { ownedProjectWhere } from "@/lib/data/ownership";
+import { lockRow } from "@/lib/data/quotations";
 import { prisma } from "@/lib/prisma";
 import type { SessionData } from "@/lib/session";
 import { buildSummary } from "@/lib/summary";
@@ -808,7 +809,19 @@ export async function deleteProject(session: SessionData, projectId: string) {
     if (!existing) return; // found stays false
     found = true;
 
-    if (existing.status !== "DRAFT") return; // isDraft stays false
+    // Stage 41 (review-2 finding 2): lock the Project row FIRST, the same order the quotation-page Other writes use
+    // (Project, then Quotation, lib/data/extra-items.ts), so a delete racing such a write waits instead of deadlocking
+    // on the Quotation row below. DRAFT is re-read after the lock: the status the first read saw may be stale by now.
+    await lockRow(tx, "Project", projectId);
+    const locked = await tx.project.findFirst({
+      where: { id: projectId, organizationId: session.organizationId },
+      select: { status: true },
+    });
+    if (!locked) {
+      found = false; // deleted by a concurrent request while we waited for the lock
+      return;
+    }
+    if (locked.status !== "DRAFT") return; // isDraft stays false
     isDraft = true;
 
     const { inquiryId } = existing;
@@ -834,7 +847,9 @@ export async function deleteProject(session: SessionData, projectId: string) {
     await wipeProjectData(tx, session.organizationId, projectId);
 
     // 4b. Quotation (Stage 38, S38-D7): deleted with its project. Not in wipeProjectData: a project Reset keeps
-    //     the quotation (S38-8). Also Cascade at the DB, explicit so the order never depends on it.
+    //     the quotation (S38-8) and its history copies (Stage 41, L7). Also Cascade at the DB, explicit so the order never
+    //     depends on it; the history copies go first (S41-7).
+    await tx.quotationSnapshot.deleteMany({ where: { projectId, organizationId: session.organizationId } });
     await tx.quotation.deleteMany({ where: { projectId, organizationId: session.organizationId } });
 
     // 5. Project itself
