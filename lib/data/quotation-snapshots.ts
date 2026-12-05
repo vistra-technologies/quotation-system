@@ -1,15 +1,17 @@
 /**
  * Quotation history DAL (Stage 41 Batch 3, Q-D76, S41-4 to S41-8). One frozen copy per distinct PDF export.
  *
- * Export (`exportQuotationSnapshot`): ONE transaction. The ownership-filtered project, then the project's quotation row
- * LOCKED (`lockRow`, the same sanctioned raw-SQL call every quotation mutation uses) and re-read after the lock, so the
- * body is built from a quotation no concurrent write can change until we commit. The body is built here from the stored
+ * Export (`exportQuotationSnapshot`): ONE transaction. The ownership-filtered project, then the Project row LOCKED, then the
+ * project's quotation row LOCKED (`lockRow`, the same sanctioned raw-SQL call every quotation mutation uses); the quotation
+ * and the project header are read after the locks, so the body is built from rows no concurrent write can change until we
+ * commit. The body is built here from the stored
  * rows (S41-5): the caller passes the route params and nothing else. The hash of its canonical JSON (no export time, no
  * exporter) is compared with the latest copy: equal = return that copy (200, nothing written); otherwise revision
  * max + 1 is written (201). Revisions are allocated under the quotation lock, so two parallel exports of different
  * content get distinct revisions and never meet the unique index (`(quotationId, revision)` is only the safety net).
- * Lock order: this path takes the Quotation row only, so it cannot deadlock with the Project then Quotation order of
- * the Other writes (lib/data/extra-items.ts) and the project delete (lib/data/projects.ts).
+ * Lock order: Project, then Quotation, the same as the Other writes (lib/data/extra-items.ts) and the project delete
+ * (lib/data/projects.ts). The Project lock must come first because the snapshot INSERT takes a share lock on the Project row
+ * (its FK), which taken after the Quotation lock would be the reverse order and could deadlock with those writers.
  *
  * Reads (`listQuotationSnapshots`, `getQuotationSnapshot`): list columns never include `body` (it is up to ~100 KB with
  * the lines); the one-revision read returns it. Both start from the ownership-filtered project (a foreign id is 404)
@@ -113,8 +115,26 @@ export function nextRevision(latest: number | null): number {
  */
 export async function exportSnapshotInTx(tx: Tx, session: SessionData, projectId: string): Promise<SnapshotOutcome> {
   const orgId = session.organizationId;
-  const project = await tx.project.findFirst({
+  const owned = await tx.project.findFirst({
     where: { id: projectId, ...ownedProjectWhere(session) },
+    select: { id: true },
+  });
+  if (!owned) return { kind: "projectNotFound" };
+
+  const found = await tx.quotation.findFirst({
+    where: { projectId, organizationId: orgId },
+    orderBy: { createdAt: "asc" },
+    select: { id: true },
+  });
+  if (!found) return { kind: "noQuotation" };
+
+  await lockRow(tx, "Project", owned.id);
+  await lockRow(tx, "Quotation", found.id);
+  const row = await tx.quotation.findUniqueOrThrow({ where: { id: found.id }, select: QUOTATION_SELECT });
+
+  // The header fields are read after the locks (a concurrent project edit is either fully before or after).
+  const project = await tx.project.findUniqueOrThrow({
+    where: { id: owned.id },
     select: {
       id: true,
       name: true,
@@ -126,18 +146,6 @@ export async function exportSnapshotInTx(tx: Tx, session: SessionData, projectId
       externalCompany: { select: { name: true } },
     },
   });
-  if (!project) return { kind: "projectNotFound" };
-
-  const found = await tx.quotation.findFirst({
-    where: { projectId, organizationId: orgId },
-    orderBy: { createdAt: "asc" },
-    select: { id: true },
-  });
-  if (!found) return { kind: "noQuotation" };
-
-  await lockRow(tx, "Quotation", found.id);
-  const row = await tx.quotation.findUniqueOrThrow({ where: { id: found.id }, select: QUOTATION_SELECT });
-
   // Staff-only range never enters a copy (Q-D34): the view is built with showRange false.
   const view = serializeQuotation(row, {
     projectCurrency: project.currency,

@@ -508,6 +508,7 @@ test("guard: Stage 41 Batch 1 row-level Other writes on a foreign slug are refus
     ["POST", "/projects/p1/extra-items"],
     ["PATCH", "/projects/p1/extra-items/r1"],
     ["DELETE", "/projects/p1/extra-items/r1"],
+    ["POST", "/projects/p1/quotation/snapshots"],
     ["POST", "/projects/p1/quotation/other-items"],
     ["PATCH", "/projects/p1/quotation/other-items/r1"],
     ["DELETE", "/projects/p1/quotation/other-items/r1"],

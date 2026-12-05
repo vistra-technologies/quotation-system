@@ -152,7 +152,7 @@ function makeDb() {
   async function run(index: number, discountOf: (i: number) => string) {
     const held: { release: (() => void) | null } = { release: null };
     const tx = {
-      project: { findFirst: async () => ({ id: "p1", name: "Proj", projectNumber: 4, projectLocation: null, endClientName: null, currency: "AED", configSnapshot: null, externalCompany: null }) },
+      project: { findFirst: async () => ({ id: "p1" }), findUniqueOrThrow: async () => ({ id: "p1", name: "Proj", projectNumber: 4, projectLocation: null, endClientName: null, currency: "AED", configSnapshot: null, externalCompany: null }) },
       quotation: {
         findFirst: async () => ({ id: "q1" }),
         findUniqueOrThrow: async () => {
@@ -175,8 +175,10 @@ function makeDb() {
           return stored;
         },
       },
-      $queryRaw: async () => {
-        events.push(`lock:${index}`);
+      $queryRaw: async (strings: TemplateStringsArray) => {
+        const table = /FROM "(\w+)"/.exec(strings.join(""))?.[1] ?? "?";
+        events.push(`lock:${table}:${index}`);
+        if (table === "Project") return [];
         held.release = await lock.acquire();
         return [];
       },
@@ -199,6 +201,16 @@ test("export: two parallel exports of DIFFERENT content get distinct revisions, 
   assert.deepEqual(db.snapshots.map((s) => s.revision).sort(), [1, 2]);
   // the allocation read the latest copy only after the lock: the second create came after the first
   assert.ok(db.events.indexOf("create:0") < db.events.indexOf("reread:1"), db.events.join(","));
+});
+
+test("export: locks Project, then Quotation (the Other writes' and the project delete's order), and reads the header after the locks", async () => {
+  const db = makeDb();
+  await db.run(0, () => "0");
+  const e = db.events;
+  const lp = e.indexOf("lock:Project:0");
+  const lq = e.indexOf("lock:Quotation:0");
+  assert.ok(lp >= 0 && lq > lp, e.join(","));
+  assert.ok(lq < e.indexOf("reread:0") && e.indexOf("reread:0") < e.indexOf("create:0"), e.join(","));
 });
 
 test("export: two parallel exports of the SAME content write one copy; the second gets it back unchanged", async () => {
@@ -225,7 +237,7 @@ test("export: an unchanged re-export returns the latest copy with no new row; a 
 test("export: an incomplete quotation (an unpriced line) writes nothing", async () => {
   const db = makeDb();
   const tx = {
-    project: { findFirst: async () => ({ id: "p1", name: "P", projectNumber: 1, projectLocation: null, endClientName: null, currency: "AED", configSnapshot: null, externalCompany: null }) },
+    project: { findFirst: async () => ({ id: "p1" }), findUniqueOrThrow: async () => ({ id: "p1", name: "P", projectNumber: 1, projectLocation: null, endClientName: null, currency: "AED", configSnapshot: null, externalCompany: null }) },
     quotation: { findFirst: async () => ({ id: "q1" }), findUniqueOrThrow: async () => row({ lines: [{ code: "A", name: "A", slot: "X", unit: "pieces", perUnitQuantity: 1, quantity: 1, defaultPrice: null, minPrice: null, allowAbove: null, unitPrice: null, amount: null }], subtotal: null, grandTotal: null }) },
     user: { findFirst: async () => null },
     quotationSnapshot: { create: async () => { throw new Error("must not write"); } },
