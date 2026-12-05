@@ -696,7 +696,7 @@ export async function deleteOrganization(
       //     explicit here so the delete order never depends on it)
       await tx.projectCalculation.deleteMany({ where: { organizationId: orgId } });
 
-      // 4c-0. QuotationSnapshot — references Quotation + Project + Organization (Stage 41 S41-7; also Cascade at the DB,
+      // 4c-0. QuotationSnapshot: references Quotation + Project + Organization (Stage 41 S41-7; also Cascade at the DB,
       //       explicit so the delete order never depends on it). No Project lock needed: only a suspended org gets here
       //       and a suspended org's writes are refused (403).
       await tx.quotationSnapshot.deleteMany({ where: { organizationId: orgId } });
