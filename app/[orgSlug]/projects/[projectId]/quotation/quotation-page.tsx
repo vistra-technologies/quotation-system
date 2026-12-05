@@ -7,7 +7,7 @@
  * totals never change while a field is being typed (Q-D33). Permissions only hide controls here; every gate is
  * enforced by the API (S38-2, S38-9).
  */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -136,6 +136,8 @@ export function QuotationPage(props: QuotationPageProps) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [saved, setSaved] = useState<SavedView | null>(null);
   const [opening, setOpening] = useState<number | null>(null);
+  /** The revision whose load is wanted; closing the drawer clears it so a late response never opens the saved view. */
+  const wantedRef = useRef<number | null>(null);
   // 38c: the line whose price popover is open, its typed price and the server message of a failed save.
   const [lineEdit, setLineEdit] = useState<{ code: string; draft: string } | null>(null);
   const [lineError, setLineError] = useState<string | null>(null);
@@ -392,6 +394,7 @@ export function QuotationPage(props: QuotationPageProps) {
   }
 
   async function openSaved(revision: number) {
+    wantedRef.current = revision;
     setOpening(revision);
     setError(null);
     try {
@@ -401,6 +404,7 @@ export function QuotationPage(props: QuotationPageProps) {
         return;
       }
       const data = (await res.json().catch(() => ({}))) as { snapshot?: { body?: unknown; createdAt: string; createdByName: string; revision: number }; error?: string };
+      if (wantedRef.current !== revision) return; // the drawer was closed meanwhile: drop the result
       if (!res.ok || !data.snapshot) {
         setError(apiErrorMessage(data, t("errSavedVersion")));
         setHistoryOpen(false);
@@ -409,9 +413,12 @@ export function QuotationPage(props: QuotationPageProps) {
       setSaved({ revision: data.snapshot.revision, createdAt: data.snapshot.createdAt, createdByName: data.snapshot.createdByName, body: readSnapshotBody(data.snapshot.body) });
       setHistoryOpen(false);
     } catch {
-      setError(t("errSavedVersion"));
-      setHistoryOpen(false);
+      if (wantedRef.current === revision) {
+        setError(t("errSavedVersion"));
+        setHistoryOpen(false);
+      }
     } finally {
+      if (wantedRef.current === revision) wantedRef.current = null;
       setOpening(null);
     }
   }
@@ -675,7 +682,10 @@ export function QuotationPage(props: QuotationPageProps) {
           projectId={props.projectId}
           number={q.number}
           opening={opening}
-          onClose={() => setHistoryOpen(false)}
+          onClose={() => {
+            wantedRef.current = null;
+            setHistoryOpen(false);
+          }}
           onOpen={(rev) => void openSaved(rev)}
           onUnauthorized={() => redirectToLogin(props.orgSlug, props.isSubdomain)}
         />

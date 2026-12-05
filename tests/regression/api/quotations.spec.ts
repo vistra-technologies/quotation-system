@@ -2091,7 +2091,13 @@ test.describe("quotation History UI (Stage 41 Batch 4)", () => {
         await banner.getByRole("button", { name: "Back to current quotation" }).click();
         await expect(main.getByTestId("quotation-status")).toBeVisible();
         await expect(main.getByTestId("quotation-history-button")).toBeVisible();
-        expect((await settledProblems(o)).filter((p) => !p.includes("status of 500") && !(p.startsWith("HTTP 500") && p.endsWith("/quotation/snapshots")))).toEqual([]);
+        // only the one deliberate stubbed 500 may show: one HTTP line and one browser console line, nothing else
+        const problems = await settledProblems(o);
+        const http500 = problems.filter((p) => p.startsWith("HTTP 500 ") && p.endsWith("/quotation/snapshots"));
+        const console500: string[] = problems.filter((p) => p === "console.error: Failed to load resource: the server responded with a status of 500 (Internal Server Error)");
+        expect(http500.length).toBeLessThanOrEqual(1);
+        expect(console500.length).toBeLessThanOrEqual(1);
+        expect(problems.filter((p) => !http500.includes(p) && !console500.includes(p))).toEqual([]);
       } finally {
         await o.ctx.close();
       }
