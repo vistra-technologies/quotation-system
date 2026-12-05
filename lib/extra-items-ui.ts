@@ -5,6 +5,7 @@
  */
 import type { EnrichedExtraItem } from "@/lib/extra-items";
 import { parseMoneyToCents } from "@/lib/money";
+import { unitSymbol } from "@/lib/units";
 import { checkLinePrice } from "@/lib/quotation/line-edit";
 
 /** One row of GET .../extra-items/options (Q-D65): no price field exists on it. */
@@ -105,4 +106,10 @@ export function checkTypedPrice(text: string, band: PriceBand | null): { blank: 
   if (cents === null) return { blank: false, cents: null, error: "Enter a price above 0." };
   const error = checkLinePrice(band ?? { minPrice: null, defaultPrice: null, allowAbove: null }, cents);
   return { blank: false, cents, error };
+}
+
+/** The suffix of the staff Unit price field in the add drawer: `AED/pack` for a per-pack price, else `AED/<unit symbol>`; the bare currency until an item is picked. */
+export function priceSuffix(currency: string, item: { unit: string } | null, pack: boolean): string {
+  if (!item) return currency;
+  return `${currency}/${pack ? "pack" : unitSymbol(item.unit)}`;
 }

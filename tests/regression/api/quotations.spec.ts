@@ -1604,7 +1604,7 @@ test.describe("quotation page Other editing (Stage 41 Batch 2)", () => {
       await quotation(await as.admin.post(qUrl(url, projectId)), 201);
       const opt = `${summaryUrl(url, projectId)}/options`;
       const withPrices = await body<{ items: { code: string }[]; prices: Record<string, { price: string; min: string; allowAbove: boolean }> }>(await as.admin.get(`${opt}?prices=1`), 200);
-      expect(withPrices.prices[other.code]).toEqual({ price: "50.00", min: "40.00", allowAbove: false });
+      expect(withPrices.prices[other.code]).toEqual({ price: "50.00", min: "40.00", allowAbove: false, pack: false });
       expect(withPrices.items.some((i) => i.code === other.code)).toBe(true);
       const plain = await body<Record<string, unknown>>(await as.admin.get(opt), 200);
       expect(Object.keys(plain)).toEqual(["items"]);

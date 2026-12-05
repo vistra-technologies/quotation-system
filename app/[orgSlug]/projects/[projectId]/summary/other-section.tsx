@@ -29,6 +29,7 @@ import {
   checkTypedPrice,
   parseQuantity,
   pickerChips,
+  priceSuffix,
   type PriceBand,
   rowName,
   rowUnit,
@@ -333,7 +334,7 @@ export function PickerDrawer({ orgSlug, projectId, takenCodes, busy, error, pric
   const [chip, setChip] = useState("all");
   const [picked, setPicked] = useState<PickerItem | null>(null);
   const [qty, setQty] = useState("");
-  const [prices, setPrices] = useState<Record<string, { price: string; min: string; allowAbove: boolean }>>({});
+  const [prices, setPrices] = useState<Record<string, { price: string; min: string; allowAbove: boolean; pack: boolean }>>({});
   const [priceText, setPriceText] = useState("");
   const loaded = useRef(false);
 
@@ -351,7 +352,7 @@ export function PickerDrawer({ orgSlug, projectId, takenCodes, busy, error, pric
           setLoadError(apiErrorMessage(body, t("loadFailed")));
           return;
         }
-        const data = (await a.json()) as { items: PickerItem[]; prices?: Record<string, { price: string; min: string; allowAbove: boolean }> };
+        const data = (await a.json()) as { items: PickerItem[]; prices?: Record<string, { price: string; min: string; allowAbove: boolean; pack: boolean }> };
         setItems(data.items);
         if (data.prices) setPrices(data.prices);
         if (b.ok) setTypes(((await b.json()) as { componentTypes: Array<{ id: string; name: string }> }).componentTypes.map((c) => ({ id: c.id, name: c.name })));
@@ -380,7 +381,7 @@ export function PickerDrawer({ orgSlug, projectId, takenCodes, busy, error, pric
               id="other-picker-price"
               value={priceText}
               onChange={setPriceText}
-              suffix={picked ? `${pricing.currency}/${unitSymbol(picked.unit)}` : pricing.currency}
+              suffix={priceSuffix(pricing.currency, picked, pickedPrice?.pack ?? false)}
               band={band}
               hasBand={pickedPrice !== null}
               error={typed.error}

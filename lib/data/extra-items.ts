@@ -223,6 +223,8 @@ export interface PickerPrice {
   price: string;
   min: string;
   allowAbove: boolean;
+  /** The price is per pack (`perUnitQuantity` above 1): the suffix reads `/pack`, like the edit drawer. */
+  pack: boolean;
 }
 
 export type PickerItemsResult =
@@ -245,7 +247,7 @@ export async function listPickerItems(session: SessionData, projectId: string, c
   const rows = await prisma.inventoryItem.findMany({
     where: { organizationId: session.organizationId, active: true },
     orderBy: { code: "asc" },
-    select: { code: true, name: true, measurementUnit: true, componentTypeId: true },
+    select: { code: true, name: true, measurementUnit: true, componentTypeId: true, perUnitQuantity: true },
   });
   const items = rows.map((r) => ({ code: r.code, name: r.name, unit: r.measurementUnit, componentTypeId: r.componentTypeId }));
   if (!withPrices) return { ok: true, items };
@@ -253,9 +255,10 @@ export async function listPickerItems(session: SessionData, projectId: string, c
   // internal user). Prices are read in the QUOTATION currency (L6); no quotation means no prices.
   const q = await prisma.quotation.findFirst({ where: { projectId: project.id, organizationId: session.organizationId }, select: { currency: true } });
   const prices: Record<string, PickerPrice> = {};
+  const packs = new Map(rows.map((r) => [r.code, Number(r.perUnitQuantity)]));
   if (q) {
     for (const [code, p] of await loadPrices(prisma, session.organizationId, q.currency, items.map((i) => i.code))) {
-      prices[code] = { price: centsToFixed(p.price), min: centsToFixed(p.minPrice), allowAbove: p.allowAbove };
+      prices[code] = { price: centsToFixed(p.price), min: centsToFixed(p.minPrice), allowAbove: p.allowAbove, pack: (packs.get(code) ?? 1) > 1 };
     }
   }
   return { ok: true, items, prices };

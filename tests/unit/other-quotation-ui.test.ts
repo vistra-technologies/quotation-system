@@ -50,3 +50,11 @@ test("D13: the Quick Estimate unpriced line reads 'Not set' and the new files ca
   assert.deepEqual(Object.values(messages.otherItems).filter((v) => DASH.test(v)), []);
   assert.deepEqual(Object.entries(messages.quotation).filter(([, v]) => DASH.test(v)).map(([k]) => k), []);
 });
+
+test("the staff add drawer suffix: per-pack prices read /pack, others the unit symbol, bare currency before a pick", async () => {
+  const { priceSuffix } = await import("@/lib/extra-items-ui");
+  assert.equal(priceSuffix("AED", null, false), "AED");
+  assert.equal(priceSuffix("AED", { unit: "pieces" }, false), "AED/pc");
+  assert.equal(priceSuffix("AED", { unit: "metres" }, false), "AED/m");
+  assert.equal(priceSuffix("AED", { unit: "metres" }, true), "AED/pack");
+});
