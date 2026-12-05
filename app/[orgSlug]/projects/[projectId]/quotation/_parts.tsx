@@ -8,6 +8,7 @@
  */
 import Link from "next/link";
 import { useTranslations } from "next-intl";
+import { InfoTip } from "@/components/info-tip";
 import { useEffect, useRef, type ReactNode } from "react";
 import {
   formatCents,
@@ -114,6 +115,7 @@ export function QuotationHeader(p: HeaderProps) {
   const t = useTranslations("quotation");
   const { q } = p;
   const expired = q.status === "EXPIRED";
+  const ordered = q.status === "ORDERED";
   const metaItems: ReactNode[] = [
     <Meta key="i" label={t("metaIssued")}>{formatDate(q.createdAt)}</Meta>,
     <Meta key="v" label={t("metaValidUntil")}>
@@ -133,9 +135,9 @@ export function QuotationHeader(p: HeaderProps) {
             <h1 data-testid="quotation-number" className="font-mono text-xl font-semibold tracking-tight text-text-heading">{q.number}</h1>
             <span
               data-testid="quotation-status"
-              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${expired ? "bg-status-failed-bg text-status-failed-text" : "bg-status-refunded-bg text-status-refunded-text"}`}
+              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${expired ? "bg-status-failed-bg text-status-failed-text" : ordered ? "bg-status-paid-bg text-status-paid-text" : "bg-status-refunded-bg text-status-refunded-text"}`}
             >
-              {expired ? t("statusExpired") : t("statusDraft")}
+              {expired ? t("statusExpired") : ordered ? t("statusOrdered") : t("statusDraft")}
             </span>
             {q.currencyDiffers ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-status-pending-border bg-status-pending-bg px-2.5 py-0.5 text-[11px] font-extrabold text-status-pending-text">
@@ -354,6 +356,53 @@ export interface LineEditCtl {
   onReset: (code: string) => void;
 }
 
+/** The Other-section edit controller (Stage 41 Batch 2, M1 option A): present for a QUOTE holder on a Draft or expired quotation. */
+export interface OtherEditCtl {
+  mode: "read" | "edit";
+  /** Any quotation request in flight: the tools wait. */
+  busy: boolean;
+  /** 50 rows reached: Add is off. */
+  full: boolean;
+  onMode: (mode: "read" | "edit") => void;
+  /** Open the Inventory / Custom menu under the Add button. */
+  onAddMenu: (anchor: { x: number; y: number }) => void;
+  onEditRow: (key: string) => void;
+  onDeleteRow: (key: string) => void;
+}
+
+const CheckIcon = () => (
+  <svg {...svgProps} className="h-3 w-3"><path d="M20 6 9 17l-5-5" /></svg>
+);
+const ChevIcon = () => (
+  <svg {...svgProps} className="h-3 w-3"><path d="m6 9 6 6 6-6" /></svg>
+);
+const TrashIcon = () => (
+  <svg {...svgProps} className="h-[13px] w-[13px]"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" /></svg>
+);
+
+const XS_BTN = "inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-sm border border-border bg-bg-white px-2 text-[11.5px] font-bold normal-case tracking-normal text-text-body hover:bg-primary-softer focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50";
+const XS_PRIMARY = "inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-sm border border-primary-dark bg-primary px-2 text-[11.5px] font-bold normal-case tracking-normal text-white hover:bg-primary-dark focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50";
+const SM_ADD = "inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-sm border border-border bg-bg-white px-3 text-xs font-bold text-text-body hover:bg-primary-softer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50";
+
+function AddOtherButton({ label, testId, other }: { label: string; testId: string; other: OtherEditCtl }) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-haspopup="menu"
+      disabled={other.full || other.busy}
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        other.onAddMenu({ x: r.left, y: r.bottom + 4 });
+      }}
+      className={SM_ADD}
+    >
+      {label}
+      <ChevIcon />
+    </button>
+  );
+}
+
 const UndoIcon = () => (
   <svg {...svgProps} className="h-[13px] w-[13px]">
     <path d="M1 4v6h6" />
@@ -486,15 +535,18 @@ function LinePopover({ line, currency, edit }: { line: EditableLine; currency: s
  * APPLY_DISCOUNT additionally get the Edited tag, the per-line Reset icon (edited lines) and the pencil that opens the popover.
  * When unitPrice is null (Q-D49): "No price" tag shown; pencil opens popover to enter a price.
  */
-function UnitPriceCell({ line, currency, edit }: { line: QuotationDto["lines"][number]; currency: string; edit: LineEditCtl | null }) {
+function UnitPriceCell({ line, currency, edit, askAdmin = false }: { line: QuotationDto["lines"][number]; currency: string; edit: LineEditCtl | null; askAdmin?: boolean }) {
   const t = useTranslations("quotation");
   const isUnpriced = line.unitPrice === null;
   const amount = isUnpriced ? (
-    <span
-      data-testid="quotation-line-no-price"
-      className="inline-flex h-[18px] items-center rounded-[4px] bg-status-failed-bg px-1.5 text-[10.5px] font-extrabold text-status-failed-text"
-    >
-      {t("noPrice")}
+    <span className="inline-flex items-center gap-1">
+      <span
+        data-testid="quotation-line-no-price"
+        className="inline-flex h-[18px] items-center rounded-[4px] bg-status-failed-bg px-1.5 text-[10.5px] font-extrabold text-status-failed-text"
+      >
+        {t("noPrice")}
+      </span>
+      {askAdmin ? <InfoTip label={t("noPriceTipLabel")} text={t("noPriceTip")} testId="quotation-no-price-tip" /> : null}
     </span>
   ) : (
     <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
@@ -562,8 +614,10 @@ const CustomTag = () => (
   </span>
 );
 
-export function QuotationLines({ q, snapshot, edit = null }: { q: QuotationDto; snapshot: ConfigSnapshot | null; edit?: LineEditCtl | null }) {
+export function QuotationLines({ q, snapshot, edit = null, other = null }: { q: QuotationDto; snapshot: ConfigSnapshot | null; edit?: LineEditCtl | null; other?: OtherEditCtl | null }) {
   const t = useTranslations("quotation");
+  const to = useTranslations("otherItems");
+  const otherCount = q.lines.filter((l) => l.source === "OTHER").length;
   const sections = sectionsOf(q.lines, snapshot, t("otherSectionTitle"));
   // Numbering runs across sections: each section starts after the lines of the ones before it.
   const starts = sections.map((_, i) => sections.slice(0, i).reduce((sum, sec) => sum + sec.lines.length, 0));
@@ -580,7 +634,18 @@ export function QuotationLines({ q, snapshot, edit = null }: { q: QuotationDto; 
               <tr>
                 <th className={`${C.th} w-9 text-center`}>{t("colNumber")}</th>
                 <th className={`${C.th} text-left`}>{t("colCode")}</th>
-                <th className={`${C.th} text-left`}>{sec.title}</th>
+                <th className={`${C.th} text-left`}>
+                  {other && sec.code === "other" ? (
+                    <div className="flex min-h-6 items-center justify-between gap-3">
+                      <span>{sec.title}</span>
+                      {other.mode === "edit" ? (
+                        <button type="button" data-testid="quotation-other-done" disabled={other.busy} onClick={() => other.onMode("read")} className={XS_PRIMARY}><CheckIcon />{to("done")}</button>
+                      ) : (
+                        <button type="button" data-testid="quotation-other-edit" disabled={other.busy} onClick={() => other.onMode("edit")} className={XS_BTN}><PencilIcon />{to("edit")}</button>
+                      )}
+                    </div>
+                  ) : sec.title}
+                </th>
                 <th className={`${C.th} text-right`}>{t("colQty")}</th>
                 <th className={`${C.th} text-right`}>{t("colUnitPrice")}</th>
                 <th className={`${C.th} text-right`}>{t("colAmount", { currency: q.currency })}</th>
@@ -588,16 +653,30 @@ export function QuotationLines({ q, snapshot, edit = null }: { q: QuotationDto; 
               {sec.lines.map((line, li) => {
                 const n = starts[si] + li + 1;
                 const qty = quantityParts(line);
+                const otherRow = !!other && line.source === "OTHER";
+                const editing = otherRow && other.mode === "edit";
+                const name = <div className="line-clamp-2 text-text-heading">{line.name}</div>;
                 return (
                   <tr key={lineKey(line)} data-testid="quotation-line" data-code={line.code} data-key={lineKey(line)} className="hover:[&>td]:bg-bg-page">
                     <td className={`${C.td} text-center text-text-muted`}>{n}</td>
                     <td className={`${C.td} whitespace-nowrap font-mono text-xs text-text-heading`}>{line.code === "" ? <CustomTag /> : line.code}</td>
-                    <td className={C.td}><div className="line-clamp-2 text-text-heading">{line.name}</div></td>
+                    <td className={C.td}>
+                      {editing ? (
+                        <div className="flex items-start justify-between gap-2">
+                          {name}
+                          <div className="flex shrink-0 gap-0.5">
+                            <button type="button" data-testid="quotation-other-row-edit" disabled={other.busy} aria-label={to("editRow", { name: line.name })} onClick={() => other.onEditRow(lineKey(line))} className={ICON_BTN}><PencilIcon /></button>
+                            <button type="button" data-testid="quotation-other-row-delete" disabled={other.busy} aria-label={to("deleteRow", { name: line.name })} onClick={() => other.onDeleteRow(lineKey(line))} className={`${ICON_BTN} hover:text-[var(--color-status-failed-text)]`}><TrashIcon /></button>
+                          </div>
+                        </div>
+                      ) : name}
+                    </td>
                     <td className={`${C.td} whitespace-nowrap text-right tabular-nums text-text-heading`}>
                       {qty.main} <span className="text-text-muted">{qty.muted}</span>
                     </td>
                     <td className={C.td}>
-                      <UnitPriceCell line={line} currency={q.currency} edit={edit} />
+                      {/* Edit mode hides the Other rows' price pencil and Reset (M1 option A); a QUOTE-only user gets the (i) on "No price". */}
+                      <UnitPriceCell line={line} currency={q.currency} edit={editing ? null : edit} askAdmin={!edit && !editing} />
                     </td>
                     <td className={`${C.td} whitespace-nowrap text-right font-semibold tabular-nums text-text-heading`}>
                       {line.amount !== null ? formatMoney(line.amount) : <span className="text-text-muted">{t("notPriced")}</span>}
@@ -605,6 +684,11 @@ export function QuotationLines({ q, snapshot, edit = null }: { q: QuotationDto; 
                   </tr>
                 );
               })}
+              {other && sec.code === "other" && other.mode === "edit" ? (
+                <tr>
+                  <td colSpan={6} className={`${C.td} bg-bg-card py-2`}><AddOtherButton label={to("addItem")} testId="quotation-other-add-item" other={other} /></td>
+                </tr>
+              ) : null}
               <tr>
                 <td colSpan={5} className={C.tdTot}>{t("sectionTotal", { title: sec.title })}</td>
                 <td className={`${C.tdTot} text-right tabular-nums`}>
@@ -613,6 +697,13 @@ export function QuotationLines({ q, snapshot, edit = null }: { q: QuotationDto; 
               </tr>
             </tbody>
           ))}
+          {other && otherCount === 0 ? (
+            <tbody data-testid="quotation-other-empty">
+              <tr>
+                <td colSpan={6} className={`${C.td} bg-bg-card py-2`}><AddOtherButton label={to("addOtherItems")} testId="quotation-other-add-empty" other={other} /></td>
+              </tr>
+            </tbody>
+          ) : null}
         </table>
       </div>
     </div>

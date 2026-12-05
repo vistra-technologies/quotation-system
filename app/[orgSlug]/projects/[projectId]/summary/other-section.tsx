@@ -14,7 +14,10 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ContextMenu } from "@/components/context-menu";
 import { SelectField } from "@/components/select-field";
 import { Spinner } from "@/components/spinner";
+import { InfoTip } from "@/components/info-tip";
 import { apiErrorMessage } from "@/lib/api-error-message";
+import { centsToFixed } from "@/lib/money";
+import { lineRange } from "@/lib/quotation/line-edit";
 import { MEASUREMENT_UNITS, unitSymbol } from "@/lib/units";
 import { formatUnit } from "@/lib/summary/view";
 import type { EnrichedExtraItem } from "@/lib/extra-items";
@@ -23,8 +26,10 @@ import {
   customErrors,
   customValid,
   filterPicker,
+  checkTypedPrice,
   parseQuantity,
   pickerChips,
+  type PriceBand,
   rowName,
   rowUnit,
   type PickerItem,
@@ -237,7 +242,7 @@ export function OtherSection({ orgSlug, projectId, rows, canEdit }: OtherSection
 
 // ─── Drawers ─────────────────────────────────────────────────────────────────────────────────────────────
 
-function DrawerFrame({ titleId, title, sub, onClose, foot, children }: { titleId: string; title: string; sub?: string; onClose: () => void; foot: React.ReactNode; children: React.ReactNode }) {
+export function DrawerFrame({ titleId, title, sub, onClose, foot, band, children }: { titleId: string; title: string; sub?: string; onClose: () => void; foot: React.ReactNode; band?: React.ReactNode; children: React.ReactNode }) {
   const t = useTranslations("otherItems");
   return (
     <DrawerShell titleId={titleId} onRequestClose={onClose} widthClass="w-[480px]">
@@ -249,28 +254,76 @@ function DrawerFrame({ titleId, title, sub, onClose, foot, children }: { titleId
         <button type="button" aria-label={t("close")} onClick={onClose} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] border border-border text-text-muted hover:bg-primary-softer"><XIcon /></button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">{children}</div>
+      {band}
       <div className="flex shrink-0 items-center justify-end gap-3 border-t border-border bg-bg-card px-6 py-3">{foot}</div>
     </DrawerShell>
   );
 }
 
-function FailBox({ message }: { message: string | null }) {
+export function FailBox({ message, action }: { message: string | null; action?: React.ReactNode }) {
   if (!message) return null;
   return (
-    <div role="alert" data-testid="other-drawer-error" className="mb-3 rounded-sm border border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] px-3 py-2.5 text-xs font-semibold text-[var(--color-status-failed-text)]">
-      {message}
+    <div role="alert" data-testid="other-drawer-error" className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-sm border border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] px-3 py-2.5 text-xs font-semibold text-[var(--color-status-failed-text)]">
+      <span className="min-w-0 flex-1">{message}</span>
+      {action}
     </div>
   );
 }
 
-function PickerDrawer({ orgSlug, projectId, takenCodes, busy, error, onClose, onAdd }: {
+/** The quotation-page staff price context (Stage 41 Batch 2): the quotation currency. Absent = no price field (QUOTE only, D6). */
+export interface PricingCtx {
+  currency: string;
+}
+
+/** One Unit price field (M1 option A): suffix input, then the range line or the (i) for "leave blank". */
+function PriceField({ id, value, onChange, suffix, band, hasBand, error, disabled, blankTip }: {
+  id: string;
+  value: string;
+  onChange: (v: string) => void;
+  suffix: string;
+  band: PriceBand | null;
+  hasBand: boolean;
+  error: string | null;
+  disabled?: boolean;
+  blankTip: boolean;
+}) {
+  const t = useTranslations("otherItems");
+  const r = hasBand && band ? lineRange({ minPrice: band.minPrice, defaultPrice: band.defaultPrice, allowAbove: band.allowAbove }) : null;
+  const hint = r ? (r.max === null ? t("priceRangeUp", { min: r.min }) : t("priceRange", { min: r.min, max: r.max })) : t("priceAny");
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className={`flex items-center gap-1 ${C.label}`}>
+        <label htmlFor={id}>{t("unitPrice")}</label>
+        {blankTip ? <InfoTip label={t("blankTipLabel")} text={t("blankTip")} left testId="other-price-blank-tip" /> : null}
+      </span>
+      <div className="flex">
+        <input
+          id={id}
+          data-testid="other-price"
+          inputMode="decimal"
+          value={value}
+          disabled={disabled}
+          aria-invalid={error ? true : undefined}
+          onChange={(e) => onChange(e.target.value)}
+          className={`${C.input} rounded-r-none text-right tabular-nums disabled:cursor-not-allowed disabled:bg-bg-subtle ${error ? C.inErr : C.inOk}`}
+        />
+        <span className="flex h-[34px] items-center whitespace-nowrap rounded-r-sm border border-l-0 border-border bg-bg-subtle px-2 text-[11.5px] font-bold text-text-muted">{suffix}</span>
+      </div>
+      {error ? <p role="alert" data-testid="other-price-error" className={`${C.err} mt-0`}>{error}</p> : <p data-testid="other-price-range" className="text-[11px] tabular-nums text-text-muted">{hint}</p>}
+    </div>
+  );
+}
+
+export function PickerDrawer({ orgSlug, projectId, takenCodes, busy, error, pricing, onClose, onAdd }: {
   orgSlug: string;
   projectId: string;
   takenCodes: Set<string>;
   busy: boolean;
   error: string | null;
+  /** Quotation page, staff only: a Unit price band above the footer, prefilled from the item's Inventory price. */
+  pricing?: PricingCtx;
   onClose: () => void;
-  onAdd: (item: PickerItem, quantity: number) => void;
+  onAdd: (item: PickerItem, quantity: number, unitPrice?: string) => void;
 }) {
   const t = useTranslations("otherItems");
   const [items, setItems] = useState<PickerItem[] | null>(null);
@@ -280,6 +333,8 @@ function PickerDrawer({ orgSlug, projectId, takenCodes, busy, error, onClose, on
   const [chip, setChip] = useState("all");
   const [picked, setPicked] = useState<PickerItem | null>(null);
   const [qty, setQty] = useState("");
+  const [prices, setPrices] = useState<Record<string, { price: string; min: string; allowAbove: boolean }>>({});
+  const [priceText, setPriceText] = useState("");
   const loaded = useRef(false);
 
   useEffect(() => {
@@ -287,7 +342,7 @@ function PickerDrawer({ orgSlug, projectId, takenCodes, busy, error, onClose, on
     loaded.current = true;
     const base = `/api/v1/orgs/${orgSlug}`;
     Promise.all([
-      fetch(`${base}/projects/${projectId}/extra-items/options`),
+      fetch(`${base}/projects/${projectId}/extra-items/options${pricing ? "?prices=1" : ""}`),
       fetch(`${base}/component-types`),
     ])
       .then(async ([a, b]) => {
@@ -296,16 +351,21 @@ function PickerDrawer({ orgSlug, projectId, takenCodes, busy, error, onClose, on
           setLoadError(apiErrorMessage(body, t("loadFailed")));
           return;
         }
-        setItems(((await a.json()) as { items: PickerItem[] }).items);
+        const data = (await a.json()) as { items: PickerItem[]; prices?: Record<string, { price: string; min: string; allowAbove: boolean }> };
+        setItems(data.items);
+        if (data.prices) setPrices(data.prices);
         if (b.ok) setTypes(((await b.json()) as { componentTypes: Array<{ id: string; name: string }> }).componentTypes.map((c) => ({ id: c.id, name: c.name })));
       })
       .catch(() => setLoadError(t("loadFailed")));
-  }, [orgSlug, projectId, t]);
+  }, [orgSlug, projectId, pricing, t]);
 
   const chips = items ? pickerChips(items, types, t("chipShared"), t("chipAll")) : [];
   const shown = items ? filterPicker(items, q, chip) : [];
   const qtyValue = parseQuantity(qty);
-  const canAdd = picked !== null && qtyValue !== null && !busy;
+  const pickedPrice = picked ? prices[picked.code] ?? null : null;
+  const band: PriceBand | null = pickedPrice ? { minPrice: pickedPrice.min, defaultPrice: pickedPrice.price, allowAbove: pickedPrice.allowAbove } : null;
+  const typed = checkTypedPrice(priceText, band);
+  const canAdd = picked !== null && qtyValue !== null && !typed.error && !busy;
   const qtyBad = qty.trim() !== "" && qtyValue === null;
 
   return (
@@ -313,6 +373,23 @@ function PickerDrawer({ orgSlug, projectId, takenCodes, busy, error, onClose, on
       titleId="other-picker-title"
       title={t("drawerAddInventory")}
       onClose={onClose}
+      band={pricing ? (
+        <div className="shrink-0 border-t border-border bg-bg-white px-6 py-3">
+          <div className="w-[240px]">
+            <PriceField
+              id="other-picker-price"
+              value={priceText}
+              onChange={setPriceText}
+              suffix={picked ? `${pricing.currency}/${unitSymbol(picked.unit)}` : pricing.currency}
+              band={band}
+              hasBand={pickedPrice !== null}
+              error={typed.error}
+              disabled={!picked}
+              blankTip={pickedPrice === null}
+            />
+          </div>
+        </div>
+      ) : undefined}
       foot={
         <>
           <div className="mr-auto flex items-center gap-2">
@@ -332,7 +409,7 @@ function PickerDrawer({ orgSlug, projectId, takenCodes, busy, error, onClose, on
             </div>
           </div>
           <button type="button" disabled={busy} onClick={onClose} className={C.btnS}>{t("cancel")}</button>
-          <button type="button" data-testid="other-picker-add" disabled={!canAdd} onClick={() => picked && qtyValue !== null && onAdd(picked, qtyValue)} className={C.btnP}>
+          <button type="button" data-testid="other-picker-add" disabled={!canAdd} onClick={() => picked && qtyValue !== null && onAdd(picked, qtyValue, pricing && typed.cents !== null && typed.cents !== (pickedPrice ? Math.round(Number(pickedPrice.price) * 100) : -1) ? centsToFixed(typed.cents) : undefined)} className={C.btnP}>
             {busy ? <><Spinner tone="onPrimary" />{t("adding")}</> : t("add")}
           </button>
         </>
@@ -375,7 +452,12 @@ function PickerDrawer({ orgSlug, projectId, takenCodes, busy, error, onClose, on
                 data-code={i.code}
                 aria-selected={on}
                 aria-disabled={added || undefined}
-                onClick={() => { if (!added) setPicked(i); }}
+                onClick={() => {
+                  if (added) return;
+                  setPicked(i);
+                  // Staff: prefill the item's Inventory price (blank when it has none, Q-D49).
+                  setPriceText(prices[i.code]?.price ?? "");
+                }}
                 className={`flex w-full items-center gap-3 border-b border-border px-3 py-2 text-left last:border-b-0 ${on ? "bg-primary-softer shadow-[inset_3px_0_0_var(--color-primary)]" : added ? "cursor-not-allowed bg-bg-subtle" : "hover:bg-bg-hover"}`}
               >
                 <span className="min-w-0 flex-1">
@@ -394,12 +476,18 @@ function PickerDrawer({ orgSlug, projectId, takenCodes, busy, error, onClose, on
 }
 
 /** Add custom item (row null) or edit one: an Inventory row edits its quantity only (Code and Unit read-only). */
-function ItemDrawer({ row, busy, error, onClose, onSubmit }: {
+export function ItemDrawer({ row, busy, error, pricing, priceLine, conflict, onClose, onSubmit }: {
   row: EnrichedExtraItem | null;
   busy: boolean;
   error: string | null;
+  /** Quotation page, staff only: show the Unit price field. */
+  pricing?: PricingCtx;
+  /** Edit on the quotation page: the row's stored line (price, band and the per-unit label of the suffix). */
+  priceLine?: { unitPrice: string | null; band: PriceBand; unitLabel: string } | null;
+  /** D2: the row was removed on the Summary. The box (with Refresh) replaces the error and Save is off. */
+  conflict?: { message: string; refreshLabel: string; onRefresh: () => void } | null;
   onClose: () => void;
-  onSubmit: (values: { name?: string; quantity: number; unit?: string }) => void;
+  onSubmit: (values: { name?: string; quantity: number; unit?: string; unitPrice?: string }) => void;
 }) {
   const t = useTranslations("otherItems");
   const inv = row?.kind === "INVENTORY" ? row : null;
@@ -407,15 +495,21 @@ function ItemDrawer({ row, busy, error, onClose, onSubmit }: {
   const [quantity, setQuantity] = useState(row ? String(row.quantity) : "");
   const [unit, setUnit] = useState(row?.kind === "FREE" ? row.unit : "");
   const [touched, setTouched] = useState(false);
+  const [priceText, setPriceText] = useState(priceLine?.unitPrice ?? "");
+  const typed = checkTypedPrice(priceText, pricing ? (priceLine?.band ?? null) : null);
   const errs = customErrors({ name, quantity, unit });
-  const valid = inv ? !errs.quantity : customValid({ name, quantity, unit });
+  const valid = (inv ? !errs.quantity : customValid({ name, quantity, unit })) && !typed.error && !conflict;
   const show = (bad: boolean) => touched && bad;
   const title = row ? t("drawerEdit") : t("drawerAddCustom");
 
   function submit() {
     if (!valid || busy) return;
     const q = parseQuantity(quantity)!;
-    onSubmit(inv ? { quantity: q } : { name: name.trim(), quantity: q, unit });
+    // The price goes only when typed and changed (blank = leave as is, or add with no price).
+    const current = priceLine?.unitPrice ? Math.round(Number(priceLine.unitPrice.replace(/,/g, "")) * 100) : null;
+    const unitPrice = pricing && typed.cents !== null && typed.cents !== current ? centsToFixed(typed.cents) : undefined;
+    const base = inv ? { quantity: q } : { name: name.trim(), quantity: q, unit };
+    onSubmit(unitPrice ? { ...base, unitPrice } : base);
   }
 
   return (
@@ -433,7 +527,7 @@ function ItemDrawer({ row, busy, error, onClose, onSubmit }: {
         </>
       }
     >
-      <FailBox message={error} />
+      <FailBox message={conflict ? conflict.message : error} action={conflict ? <button type="button" data-testid="other-conflict-refresh" onClick={conflict.onRefresh} className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-sm border border-border bg-bg-white px-3 text-xs font-bold text-text-body hover:bg-primary-softer">{conflict.refreshLabel}</button> : undefined} />
       {inv ? (
         <div className="mb-4 grid grid-cols-2 gap-x-6 rounded-sm border border-border bg-bg-subtle px-4 py-3">
           <div className="flex flex-col gap-px"><span className="text-[10.5px] font-extrabold uppercase tracking-wide text-text-muted">{t("colCode")}</span><span className="font-mono text-xs font-bold text-text-heading">{inv.code}</span></div>
@@ -467,6 +561,20 @@ function ItemDrawer({ row, busy, error, onClose, onSubmit }: {
           </div>
         )}
       </div>
+      {pricing ? (
+        <div className={`mt-4 ${inv ? "w-[240px]" : ""}`}>
+          <PriceField
+            id="other-item-price"
+            value={priceText}
+            onChange={setPriceText}
+            suffix={`${pricing.currency}${priceLine ? `/${priceLine.unitLabel}` : unit ? `/${unitSymbol(unit)}` : ""}`}
+            band={priceLine?.band ?? null}
+            hasBand={!!priceLine && priceLine.band.minPrice !== null}
+            error={typed.error}
+            blankTip={!row}
+          />
+        </div>
+      ) : null}
     </DrawerFrame>
   );
 }

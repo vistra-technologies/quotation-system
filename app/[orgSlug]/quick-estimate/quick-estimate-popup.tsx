@@ -145,7 +145,7 @@ function LineRow({ line, areaUnit, result, currency, types, pickerOpen, onToggle
       </div>
 
       <div className="qe-amt">
-        {result?.priced ? formatAmount(result.total, currency) : <span className="qe-dash">—</span>}
+        {result?.priced ? formatAmount(result.total, currency) : <span className="qe-dash">{t("notSet")}</span>}
       </div>
 
       <button type="button" className="qe-del" title={t("removeLine")} aria-label={t("removeLine")} onClick={() => state.removeLine(line.id)}>

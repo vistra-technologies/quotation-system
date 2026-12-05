@@ -9,6 +9,7 @@
 import type { Prisma } from "@/app/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ownedProjectWhere } from "@/lib/data/ownership";
+import { centsToFixed } from "@/lib/money";
 import {
   QUOTATION_SELECT,
   currentInputs,
@@ -217,13 +218,23 @@ export interface PickerItem {
   componentTypeId: string | null;
 }
 
-export type PickerItemsResult = { ok: true; items: PickerItem[] } | { notFound: true } | { notDraft: true };
+/** The staff price band of one Inventory item in the QUOTATION currency (Stage 41 Batch 2, M1 option A), 2 dp strings. */
+export interface PickerPrice {
+  price: string;
+  min: string;
+  allowAbove: boolean;
+}
+
+export type PickerItemsResult =
+  | { ok: true; items: PickerItem[]; prices?: Record<string, PickerPrice> }
+  | { notFound: true }
+  | { notDraft: true };
 
 /**
  * GET .../extra-items/options (Q-D65): the org's ACTIVE Inventory items for the Other picker. Same ownership
  * filter as the Summary writes and DRAFT only, except for a `QUOTE` holder (`canQuote`, S41-1). Explicit select with no price relation, so no price-derived field can leak.
  */
-export async function listPickerItems(session: SessionData, projectId: string, canQuote = false): Promise<PickerItemsResult> {
+export async function listPickerItems(session: SessionData, projectId: string, canQuote = false, withPrices = false): Promise<PickerItemsResult> {
   const project = await prisma.project.findFirst({
     where: { id: projectId, ...ownedProjectWhere(session) },
     select: { id: true, status: true },
@@ -236,8 +247,16 @@ export async function listPickerItems(session: SessionData, projectId: string, c
     orderBy: { code: "asc" },
     select: { code: true, name: true, measurementUnit: true, componentTypeId: true },
   });
-  return {
-    ok: true,
-    items: rows.map((r) => ({ code: r.code, name: r.name, unit: r.measurementUnit, componentTypeId: r.componentTypeId })),
-  };
+  const items = rows.map((r) => ({ code: r.code, name: r.name, unit: r.measurementUnit, componentTypeId: r.componentTypeId }));
+  if (!withPrices) return { ok: true, items };
+  // Stage 41 Batch 2: the quotation page prefills the staff Unit price field (the route has checked APPLY_DISCOUNT and an
+  // internal user). Prices are read in the QUOTATION currency (L6); no quotation means no prices.
+  const q = await prisma.quotation.findFirst({ where: { projectId: project.id, organizationId: session.organizationId }, select: { currency: true } });
+  const prices: Record<string, PickerPrice> = {};
+  if (q) {
+    for (const [code, p] of await loadPrices(prisma, session.organizationId, q.currency, items.map((i) => i.code))) {
+      prices[code] = { price: centsToFixed(p.price), min: centsToFixed(p.minPrice), allowAbove: p.allowAbove };
+    }
+  }
+  return { ok: true, items, prices };
 }

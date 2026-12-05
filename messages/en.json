@@ -465,6 +465,9 @@
   "quotation": {
     "statusDraft": "Draft",
     "statusExpired": "Expired",
+    "statusOrdered": "Ordered",
+    "noPriceTip": "Ask your admin to price this line.",
+    "noPriceTipLabel": "Why is there no price?",
     "projectCurrencyChip": "Project currency {currency}",
     "actionRefresh": "Refresh",
     "actionResetPrices": "Reset all prices",
@@ -561,6 +564,10 @@
     "toastRenewed": "Quotation renewed. Valid until {validUntil}.",
     "toastSaved": "Totals saved.",
     "toastLineSaved": "Price saved.",
+    "toastOtherAdded": "Item added.",
+    "toastOtherUpdated": "Item saved.",
+    "toastOtherRemoved": "Item removed.",
+    "errOtherLoad": "Couldn't load the item. Try again.",
     "toastLineReset": "Price reset.",
     "lineSaveFailed": "Couldn't save the price. Try again.",
     "editedTag": "Edited",
@@ -852,7 +859,16 @@
     "deleteFailed": "Couldn't delete the item. Try again.",
     "deleteTitle": "Delete item?",
     "deleteBody": "<b>{name}</b> is removed from Other.",
-    "delete": "Delete"
+    "deleteBodyQuotation": "<b>{name}</b> is removed from Other on this quotation and on the Summary.",
+    "delete": "Delete",
+    "unitPrice": "Unit price",
+    "priceRange": "Range {min} to {max}",
+    "priceRangeUp": "Range {min} and up, no upper limit",
+    "priceAny": "Any price above 0",
+    "blankTipLabel": "About a blank price",
+    "blankTip": "Leave blank to add the line with no price.",
+    "conflict": "This item was removed on the Summary. Refresh the quotation.",
+    "conflictRefresh": "Refresh"
   },
   "productPricing": {
     "pageTitle": "Product Pricing",
@@ -903,6 +919,7 @@
   },
   "quickEstimate": {
     "iconTitle": "Quick Estimate",
+    "notSet": "Not set",
     "iconTitleDraft": "Quick Estimate (draft in progress)",
     "disabledTip": "Quick Estimate needs Partition options. Ask your admin to set them up in Catalog.",
     "title": "Quick Estimate",

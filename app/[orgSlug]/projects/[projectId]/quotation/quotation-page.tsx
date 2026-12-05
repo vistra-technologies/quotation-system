@@ -12,9 +12,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { ContextMenu } from "@/components/context-menu";
 import { Toast, useToast } from "@/components/toast";
 import { apiErrorMessage } from "@/lib/api-error-message";
 import { parseMoneyToCents } from "@/lib/money";
+import type { EnrichedExtraItem } from "@/lib/extra-items";
+import { MAX_OTHER_ROWS } from "@/lib/extra-items-ui";
 import type { CalculationProblemReport } from "@/lib/materials/problems";
 import type { ConfigSnapshot } from "@/lib/config-snapshot";
 import { renewedValidUntil, validityFrom } from "@/lib/quotation/meta";
@@ -30,6 +33,7 @@ import {
   isEditableLine,
   lineKey,
   percentLabel,
+  priceUnit,
   sectionsOf,
   type ChargesForm,
   type Kpis,
@@ -37,6 +41,7 @@ import {
 } from "@/lib/quotation/present";
 import { ProblemPopup } from "../_problem-popup";
 import { redirectToLogin } from "../design/login-redirect";
+import { ItemDrawer, PickerDrawer } from "../summary/other-section";
 import {
   CreateState,
   QuotationBanners,
@@ -45,6 +50,7 @@ import {
   QuotationLines,
   QuotationTotals,
   type LineEditCtl,
+  type OtherEditCtl,
   type TotalsEdit,
 } from "./_parts";
 
@@ -75,6 +81,12 @@ export interface QuotationPageProps {
 
 type Action = "create" | "refresh" | "reset" | "renew" | "save" | "line";
 type Dialog = "refresh" | "currency" | "reset" | "renew" | null;
+/** The Other add/edit drawer (Stage 41 Batch 2): the Summary side drawer, reused. `row` is the live Project.extraItems row. */
+type OtherDrawer = { kind: "picker" } | { kind: "custom" } | { kind: "edit"; key: string; row: EnrichedExtraItem } | null;
+
+const svgIcon = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
+const BoxIcon = () => (<svg {...svgIcon} className="h-3.5 w-3.5"><path d="M21 8 12 3 3 8v8l9 5 9-5z" /><path d="m3 8 9 5 9-5M12 13v8" /></svg>);
+const TextIcon = () => (<svg {...svgIcon} className="h-3.5 w-3.5"><path d="M4 7V4h16v3M9 20h6M12 4v16" /></svg>);
 
 interface Popup {
   report: CalculationProblemReport;
@@ -95,6 +107,7 @@ function formFrom(q: QuotationDto): ChargesForm {
 
 export function QuotationPage(props: QuotationPageProps) {
   const t = useTranslations("quotation");
+  const to = useTranslations("otherItems");
   const router = useRouter();
   const toast = useToast();
   const [q, setQ] = useState<QuotationDto | null>(props.initial);
@@ -108,6 +121,15 @@ export function QuotationPage(props: QuotationPageProps) {
   // 38c: the line whose price popover is open, its typed price and the server message of a failed save.
   const [lineEdit, setLineEdit] = useState<{ code: string; draft: string } | null>(null);
   const [lineError, setLineError] = useState<string | null>(null);
+  // Stage 41 Batch 2: Other editing. Each add, edit and remove is one request that returns the whole quotation.
+  const [otherMode, setOtherMode] = useState<"read" | "edit">("read");
+  const [otherMenu, setOtherMenu] = useState<{ x: number; y: number } | null>(null);
+  const [otherDrawer, setOtherDrawer] = useState<OtherDrawer>(null);
+  const [otherDeleting, setOtherDeleting] = useState<{ key: string; name: string } | null>(null);
+  const [otherBusy, setOtherBusy] = useState(false);
+  const [otherError, setOtherError] = useState<string | null>(null);
+  /** D2: the row was removed on the Summary (409 ROW_REMOVED). */
+  const [otherConflict, setOtherConflict] = useState(false);
 
   const url = (tail: string) => `/api/v1/orgs/${props.orgSlug}/projects/${props.projectId}/quotation${tail}`;
   const designHref = `${props.base}/projects/${props.projectId}/design`;
@@ -198,6 +220,94 @@ export function QuotationPage(props: QuotationPageProps) {
     setQ(next);
     setLineEdit(null);
     toast.show("reset" in body ? t("toastLineReset") : t("toastLineSaved"));
+  }
+
+  /** One Other write (POST add, PATCH edit, DELETE remove). The quotation on success; null when the outcome was shown. */
+  async function otherCall(method: "POST" | "PATCH" | "DELETE", rowKey: string | null, body: unknown, failure: string): Promise<QuotationDto | null> {
+    setOtherBusy(true);
+    setOtherError(null);
+    setOtherConflict(false);
+    try {
+      const res = await fetch(url(rowKey ? `/other-items/${rowKey}` : "/other-items"), {
+        method,
+        ...(body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+      });
+      if (res.status === 401) {
+        redirectToLogin(props.orgSlug, props.isSubdomain);
+        return null;
+      }
+      const data = (await res.json().catch(() => ({}))) as { quotation?: QuotationDto; error?: string; code?: string };
+      if (res.ok && data.quotation) return data.quotation;
+      if (res.status === 409 && data.code === "ROW_REMOVED") {
+        setOtherConflict(true);
+        return null;
+      }
+      setOtherError(apiErrorMessage(data, failure));
+      return null;
+    } catch {
+      setOtherError(failure);
+      return null;
+    } finally {
+      setOtherBusy(false);
+    }
+  }
+
+  function closeOtherDrawer() {
+    setOtherDrawer(null);
+    setOtherError(null);
+    setOtherConflict(false);
+  }
+
+  /** Open the edit drawer from the live Project.extraItems row (typed quantity, Inventory unit); a row the Summary removed opens the D2 box at once. */
+  async function openOtherEdit(key: string) {
+    if (!q) return;
+    const line = q.lines.find((l) => l.source === "OTHER" && lineKey(l) === key);
+    if (!line) return;
+    setOtherError(null);
+    setOtherConflict(false);
+    setOtherBusy(true);
+    let live: EnrichedExtraItem | null | undefined;
+    try {
+      const res = await fetch(`/api/v1/orgs/${props.orgSlug}/projects/${props.projectId}/extra-items`);
+      if (res.status === 401) {
+        redirectToLogin(props.orgSlug, props.isSubdomain);
+        return;
+      }
+      if (!res.ok) {
+        setError(t("errOtherLoad"));
+        return;
+      }
+      live = ((await res.json()) as { extraItems: EnrichedExtraItem[] }).extraItems.find((r) => r.id === key) ?? null;
+    } catch {
+      setError(t("errOtherLoad"));
+      return;
+    } finally {
+      setOtherBusy(false);
+    }
+    const row: EnrichedExtraItem =
+      live ??
+      (line.code === ""
+        ? { id: key, kind: "FREE", name: line.name, quantity: line.sourceQuantity ?? line.quantity, unit: line.unit }
+        : { id: key, kind: "INVENTORY", code: line.code, quantity: line.sourceQuantity ?? line.quantity, itemName: line.name, itemUnit: line.unit });
+    setOtherConflict(live === null);
+    setOtherDrawer({ kind: "edit", key, row });
+  }
+
+  async function submitOther(method: "POST" | "PATCH", rowKey: string | null, body: unknown, toastText: string) {
+    const next = await otherCall(method, rowKey, body, to("saveFailed"));
+    if (!next) return;
+    setQ(next);
+    closeOtherDrawer();
+    toast.show(toastText);
+  }
+
+  async function removeOther() {
+    if (!otherDeleting) return;
+    const next = await otherCall("DELETE", otherDeleting.key, undefined, to("deleteFailed"));
+    if (!next) return;
+    setQ(next);
+    setOtherDeleting(null);
+    toast.show(t("toastOtherRemoved"));
   }
 
   async function exportPdf() {
@@ -310,6 +420,39 @@ export function QuotationPage(props: QuotationPageProps) {
         }
       : null;
 
+  // Other editing: every QUOTE holder (the page itself needs QUOTE) on a Draft or expired quotation; an ORDERED one is read only (D5).
+  const otherLines = q ? q.lines.filter((l) => l.source === "OTHER") : [];
+  const otherCtl: OtherEditCtl | null =
+    q && q.status !== "ORDERED"
+      ? {
+          mode: otherMode,
+          busy: otherBusy || busy !== null,
+          full: otherLines.length >= MAX_OTHER_ROWS,
+          onMode: (mode) => {
+            setOtherMode(mode);
+            setLineEdit(null);
+            setLineError(null);
+          },
+          onAddMenu: (anchor) => {
+            setOtherError(null);
+            setOtherMenu(anchor);
+          },
+          onEditRow: (key) => void openOtherEdit(key),
+          onDeleteRow: (key) => {
+            setOtherError(null);
+            setOtherConflict(false);
+            setOtherDeleting({ key, name: otherLines.find((l) => lineKey(l) === key)?.name ?? "" });
+          },
+        }
+      : null;
+  // Staff with APPLY_DISCOUNT get the Unit price field in the drawer; a QUOTE-only user gets the live drawer (D6).
+  const otherPricing = q && props.canApplyDiscount && !props.external ? { currency: q.currency } : undefined;
+  const otherMenuItems = [
+    { label: to("menuInventory"), icon: <BoxIcon />, onClick: () => { setOtherMenu(null); setOtherDrawer({ kind: "picker" }); } },
+    { label: to("menuCustom"), icon: <TextIcon />, onClick: () => { setOtherMenu(null); setOtherDrawer({ kind: "custom" }); } },
+  ];
+  const editLine = otherDrawer?.kind === "edit" ? q?.lines.find((l) => l.source === "OTHER" && lineKey(l) === otherDrawer.key) : undefined;
+
   const edited = q ? editedLineCount(q.lines) : 0;
   const now = new Date();
 
@@ -352,7 +495,7 @@ export function QuotationPage(props: QuotationPageProps) {
           onRefreshCurrency={() => setDialog("currency")}
         />
         <QuotationKpis q={q} kpis={props.kpis} sectionCount={sectionsOf(q.lines, props.snapshot, t("otherSectionTitle")).length} />
-        <QuotationLines q={q} snapshot={props.snapshot} edit={lineCtl} />
+        <QuotationLines q={q} snapshot={props.snapshot} edit={lineCtl} other={otherCtl} />
         <QuotationTotals q={q} canEdit={props.canApplyDiscount} edit={totalsEdit} onEdit={() => { setSaveError(null); setForm(formFrom(q)); }} />
       </>
     );
@@ -440,6 +583,51 @@ export function QuotationPage(props: QuotationPageProps) {
           />
         </>
       ) : null}
+
+      {q && otherMenu ? <ContextMenu anchorX={otherMenu.x} anchorY={otherMenu.y} items={otherMenuItems} onClose={() => setOtherMenu(null)} /> : null}
+      {q && otherDrawer?.kind === "picker" ? (
+        <PickerDrawer
+          orgSlug={props.orgSlug}
+          projectId={props.projectId}
+          takenCodes={new Set(otherLines.filter((l) => l.code !== "").map((l) => l.code))}
+          busy={otherBusy}
+          error={otherError}
+          pricing={otherPricing}
+          onClose={closeOtherDrawer}
+          onAdd={(item, quantity, unitPrice) => void submitOther("POST", null, { kind: "INVENTORY", code: item.code, quantity, ...(unitPrice ? { unitPrice } : {}) }, t("toastOtherAdded"))}
+        />
+      ) : null}
+      {q && (otherDrawer?.kind === "custom" || otherDrawer?.kind === "edit") ? (
+        <ItemDrawer
+          key={otherDrawer.kind === "edit" ? otherDrawer.key : "new"}
+          row={otherDrawer.kind === "edit" ? otherDrawer.row : null}
+          busy={otherBusy}
+          error={otherError}
+          pricing={otherPricing}
+          priceLine={
+            otherDrawer.kind === "edit" && editLine
+              ? { unitPrice: editLine.unitPrice, band: { minPrice: editLine.minPrice ?? null, defaultPrice: editLine.defaultPrice ?? null, allowAbove: editLine.allowAbove ?? null }, unitLabel: priceUnit(editLine) }
+              : null
+          }
+          conflict={otherConflict ? { message: to("conflict"), refreshLabel: to("conflictRefresh"), onRefresh: () => { closeOtherDrawer(); openRefresh(); } } : null}
+          onClose={closeOtherDrawer}
+          onSubmit={(values) =>
+            void (otherDrawer.kind === "edit"
+              ? submitOther("PATCH", otherDrawer.key, values, t("toastOtherUpdated"))
+              : submitOther("POST", null, { kind: "FREE", ...values }, t("toastOtherAdded")))
+          }
+        />
+      ) : null}
+      <ConfirmDialog
+        isOpen={otherDeleting !== null}
+        title={to("deleteTitle")}
+        message={otherDeleting ? to.rich("deleteBodyQuotation", { name: otherDeleting.name, b: (chunks) => <b>{chunks}</b> }) : ""}
+        errorMessage={otherDeleting ? (otherConflict ? to("conflict") : otherError) : null}
+        confirmLabel={to("delete")}
+        pendingAction={otherBusy ? "confirm" : null}
+        onCancel={() => { setOtherDeleting(null); setOtherError(null); setOtherConflict(false); }}
+        onConfirm={() => void removeOther()}
+      />
 
       {popup ? (
         <ProblemPopup

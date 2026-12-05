@@ -4,6 +4,8 @@
  * Add and Save can be disabled with the M5 messages.
  */
 import type { EnrichedExtraItem } from "@/lib/extra-items";
+import { parseMoneyToCents } from "@/lib/money";
+import { checkLinePrice } from "@/lib/quotation/line-edit";
 
 /** One row of GET .../extra-items/options (Q-D65): no price field exists on it. */
 export interface PickerItem {
@@ -82,4 +84,25 @@ export function rowName(r: EnrichedExtraItem): string {
 }
 export function rowUnit(r: EnrichedExtraItem): string {
   return r.kind === "INVENTORY" ? r.itemUnit : r.unit;
+}
+
+/** The stored price band of a line or Inventory item, as the quotation-page drawer sees it (strings, 2 dp). */
+export interface PriceBand {
+  minPrice: string | null;
+  defaultPrice: string | null;
+  allowAbove: boolean | null;
+}
+
+/**
+ * The typed Unit price of the quotation-page drawer (Stage 41 Batch 2, M1 option A). Blank is allowed (no price on add,
+ * unchanged on edit). With a band the price must sit inside it, without one (custom row, or an Inventory item with no
+ * ItemPrice) any price above 0 is accepted (Q-D49). Same rule the server applies (`checkLinePrice`).
+ */
+export function checkTypedPrice(text: string, band: PriceBand | null): { blank: boolean; cents: number | null; error: string | null } {
+  const t = text.replace(/,/g, "").trim();
+  if (t === "") return { blank: true, cents: null, error: null };
+  const cents = parseMoneyToCents(t);
+  if (cents === null) return { blank: false, cents: null, error: "Enter a price above 0." };
+  const error = checkLinePrice(band ?? { minPrice: null, defaultPrice: null, allowAbove: null }, cents);
+  return { blank: false, cents, error };
 }
