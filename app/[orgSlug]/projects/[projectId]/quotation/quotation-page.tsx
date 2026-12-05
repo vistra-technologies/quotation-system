@@ -22,6 +22,7 @@ import type { CalculationProblemReport } from "@/lib/materials/problems";
 import type { ConfigSnapshot } from "@/lib/config-snapshot";
 import { renewedValidUntil, validityFrom } from "@/lib/quotation/meta";
 import { buildQuotationPdf, type QuotationPdfLabels } from "@/lib/quotation/pdf-model";
+import { readSnapshotBody, snapshotPdfArgs, type SnapshotBody } from "@/lib/quotation/snapshot";
 import {
   chargesFormOf,
   chargesFormValid,
@@ -29,6 +30,7 @@ import {
   discountCapExceeded,
   editedLineCount,
   formatDate,
+  formatDateTime,
   formatMoney,
   isEditableLine,
   lineKey,
@@ -42,13 +44,17 @@ import {
 import { ProblemPopup } from "../_problem-popup";
 import { redirectToLogin } from "../design/login-redirect";
 import { ItemDrawer, PickerDrawer } from "../summary/other-section";
+import { HistoryDrawer } from "./_history";
 import {
+  Banner,
   CreateState,
   QuotationBanners,
   QuotationHeader,
   QuotationKpis,
   QuotationLines,
   QuotationTotals,
+  SavedHeader,
+  SM_BTN,
   type LineEditCtl,
   type OtherEditCtl,
   type TotalsEdit,
@@ -77,6 +83,14 @@ export interface QuotationPageProps {
   canExtend: boolean;
   /** An external user: the problem popup says "ask your admin" and has no Go link (Q-D33). */
   external: boolean;
+}
+
+/** A saved copy opened read only (Stage 41 Batch 4): the frozen body plus the list columns the banner names. */
+interface SavedView {
+  revision: number;
+  createdAt: string;
+  createdByName: string;
+  body: SnapshotBody;
 }
 
 type Action = "create" | "refresh" | "reset" | "renew" | "save" | "line";
@@ -118,6 +132,10 @@ export function QuotationPage(props: QuotationPageProps) {
   const [form, setForm] = useState<ChargesForm | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  // Stage 41 Batch 4: the History drawer and the saved copy opened from it.
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [saved, setSaved] = useState<SavedView | null>(null);
+  const [opening, setOpening] = useState<number | null>(null);
   // 38c: the line whose price popover is open, its typed price and the server message of a failed save.
   const [lineEdit, setLineEdit] = useState<{ code: string; draft: string } | null>(null);
   const [lineError, setLineError] = useState<string | null>(null);
@@ -310,55 +328,101 @@ export function QuotationPage(props: QuotationPageProps) {
     toast.show(t("toastOtherRemoved"));
   }
 
+  function pdfLabels(): QuotationPdfLabels {
+    return {
+      title: t("pdfTitle"),
+      preparedFor: t("pdfPreparedFor"),
+      issued: (date) => t("pdfIssued", { date }),
+      validUntil: (date) => t("pdfValidUntil", { date }),
+      bandProject: t("pdfBandProject"),
+      bandParties: t("pdfBandParties"),
+      quotationNo: t("pdfQuotationNo"),
+      projectName: t("pdfProjectName"),
+      projectNo: t("pdfProjectNo"),
+      location: t("pdfLocation"),
+      preparedBy: t("pdfPreparedBy"),
+      company: t("pdfCompany"),
+      endClient: t("pdfEndClient"),
+      item: t("pdfItem"),
+      qty: t("pdfQty"),
+      rate: (currency) => t("pdfRate", { currency }),
+      amount: t("pdfAmount"),
+      packOf: (size, unit) => t("pdfPackOf", { size, unit }),
+      packs: (count) => `${count} ${count === "1" ? t("pdfPack") : t("pdfPacks")}`,
+      linesTotal: t("linesTotal"),
+      subtotal: t("subtotal"),
+      discount: (percent) => (percent ? t("pdfDiscountPercent", { percent }) : t("pdfDiscount")),
+      tax: (percent) => t("pdfTax", { percent }),
+      total: t("pdfTotal"),
+      otherSectionTitle: t("otherSectionTitle"),
+      footerPage: (page, total) => t("pdfFooterPage", { page, total }),
+    };
+  }
+
+  /** The one PDF path: a frozen body in, the file out. Export and the saved view's Download PDF both end here (D9, S41-6). */
+  async function pdfFromBody(body: SnapshotBody) {
+    const { q: pdfQ, ctx } = snapshotPdfArgs(body);
+    const input = buildQuotationPdf(pdfQ, ctx, pdfLabels());
+    const { generateQuotationPdf } = await import("@/lib/quotation/pdf");
+    await generateQuotationPdf(input);
+  }
+
+  /** Export PDF (S41-6): save the copy first (the server builds it, unchanged content returns the latest one), then build the PDF from the RETURNED body. A failed save builds nothing. */
   async function exportPdf() {
     if (!q) return;
     setExporting(true);
     setError(null);
     try {
-      const labels: QuotationPdfLabels = {
-        title: t("pdfTitle"),
-        preparedFor: t("pdfPreparedFor"),
-        issued: (date) => t("pdfIssued", { date }),
-        validUntil: (date) => t("pdfValidUntil", { date }),
-        bandProject: t("pdfBandProject"),
-        bandParties: t("pdfBandParties"),
-        quotationNo: t("pdfQuotationNo"),
-        projectName: t("pdfProjectName"),
-        projectNo: t("pdfProjectNo"),
-        location: t("pdfLocation"),
-        preparedBy: t("pdfPreparedBy"),
-        company: t("pdfCompany"),
-        endClient: t("pdfEndClient"),
-        item: t("pdfItem"),
-        qty: t("pdfQty"),
-        rate: (currency) => t("pdfRate", { currency }),
-        amount: t("pdfAmount"),
-        packOf: (size, unit) => t("pdfPackOf", { size, unit }),
-        packs: (count) => `${count} ${count === "1" ? t("pdfPack") : t("pdfPacks")}`,
-        linesTotal: t("linesTotal"),
-        subtotal: t("subtotal"),
-        discount: (percent) => (percent ? t("pdfDiscountPercent", { percent }) : t("pdfDiscount")),
-        tax: (percent) => t("pdfTax", { percent }),
-        total: t("pdfTotal"),
-        otherSectionTitle: t("otherSectionTitle"),
-        footerPage: (page, total) => t("pdfFooterPage", { page, total }),
-      };
-      const input = buildQuotationPdf(
-        q,
-        {
-          orgName: props.orgName,
-          projectName: props.projectName,
-          projectNumber: props.projectNumber,
-          projectLocation: props.projectLocation,
-          preparedBy: q.createdByName,
-          company: props.company,
-          endClient: props.endClient,
-          snapshot: props.snapshot,
-        },
-        labels,
-      );
-      const { generateQuotationPdf } = await import("@/lib/quotation/pdf");
-      await generateQuotationPdf(input);
+      const res = await fetch(url("/snapshots"), { method: "POST" });
+      if (res.status === 401) {
+        redirectToLogin(props.orgSlug, props.isSubdomain);
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as { snapshot?: { body?: unknown }; error?: string };
+      if (!res.ok || !data.snapshot) {
+        setError(apiErrorMessage(data, t("errExport")));
+        return;
+      }
+      await pdfFromBody(readSnapshotBody(data.snapshot.body));
+    } catch {
+      setError(t("errPdf"));
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function openSaved(revision: number) {
+    setOpening(revision);
+    setError(null);
+    try {
+      const res = await fetch(url(`/snapshots/${revision}`));
+      if (res.status === 401) {
+        redirectToLogin(props.orgSlug, props.isSubdomain);
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as { snapshot?: { body?: unknown; createdAt: string; createdByName: string; revision: number }; error?: string };
+      if (!res.ok || !data.snapshot) {
+        setError(apiErrorMessage(data, t("errSavedVersion")));
+        setHistoryOpen(false);
+        return;
+      }
+      setSaved({ revision: data.snapshot.revision, createdAt: data.snapshot.createdAt, createdByName: data.snapshot.createdByName, body: readSnapshotBody(data.snapshot.body) });
+      setHistoryOpen(false);
+    } catch {
+      setError(t("errSavedVersion"));
+      setHistoryOpen(false);
+    } finally {
+      setOpening(null);
+    }
+  }
+
+  /** Download PDF of a saved copy: rebuilt from the frozen data with the current PDF code (D9); nothing is saved. */
+  async function downloadSaved() {
+    if (!saved) return;
+    setExporting(true);
+    setError(null);
+    try {
+      await pdfFromBody(saved.body);
     } catch {
       setError(t("errPdf"));
     } finally {
@@ -457,7 +521,27 @@ export function QuotationPage(props: QuotationPageProps) {
   const now = new Date();
 
   let content: React.ReactNode;
-  if (!q) {
+  if (saved) {
+    // M1 option B: header, info banner with Back, the Glass and Doors tiles, lines and totals, all from the frozen body (no live data).
+    const frozen = saved.body.quotation;
+    content = (
+      <>
+        <SavedHeader body={saved.body} revision={saved.revision} exporting={exporting} onDownload={() => void downloadSaved()} />
+        <div className="mt-4 flex flex-col gap-2">
+          <Banner
+            tone="info"
+            testId="quotation-saved-banner"
+            actions={<button type="button" data-testid="quotation-saved-back" onClick={() => setSaved(null)} className={SM_BTN}>{t("savedBack")}</button>}
+          >
+            {t.rich("savedBanner", { at: formatDateTime(saved.createdAt), by: saved.createdByName, b: (chunks) => <b>{chunks}</b> })}
+          </Banner>
+        </div>
+        <QuotationKpis q={frozen} kpis={saved.body.kpis} sectionCount={sectionsOf(frozen.lines, snapshotPdfArgs(saved.body).ctx.snapshot, t("otherSectionTitle")).length} />
+        <QuotationLines q={frozen} snapshot={snapshotPdfArgs(saved.body).ctx.snapshot} />
+        <QuotationTotals q={frozen} canEdit={false} edit={null} onEdit={() => undefined} />
+      </>
+    );
+  } else if (!q) {
     content = <CreateState canCreate={props.canCreate} creating={busy === "create"} designHref={designHref} onCreate={() => void create()} />;
   } else {
     content = (
@@ -480,6 +564,7 @@ export function QuotationPage(props: QuotationPageProps) {
           onReset={() => setDialog("reset")}
           onRenew={() => setDialog("renew")}
           onExport={() => void exportPdf()}
+          onHistory={() => setHistoryOpen(true)}
         />
         <QuotationBanners
           q={q}
@@ -582,6 +667,18 @@ export function QuotationPage(props: QuotationPageProps) {
             onCancel={() => setDialog(null)}
           />
         </>
+      ) : null}
+
+      {q && historyOpen && !saved ? (
+        <HistoryDrawer
+          orgSlug={props.orgSlug}
+          projectId={props.projectId}
+          number={q.number}
+          opening={opening}
+          onClose={() => setHistoryOpen(false)}
+          onOpen={(rev) => void openSaved(rev)}
+          onUnauthorized={() => redirectToLogin(props.orgSlug, props.isSubdomain)}
+        />
       ) : null}
 
       {q && otherMenu ? <ContextMenu anchorX={otherMenu.x} anchorY={otherMenu.y} items={otherMenuItems} onClose={() => setOtherMenu(null)} /> : null}

@@ -44,6 +44,13 @@ export function formatDate(iso: string | Date): string {
   return DATE.format(typeof iso === "string" ? new Date(iso) : iso);
 }
 
+/** "2 Dec 2026, 10:15 am" for an export time. The reader's own time zone unless one is given (tests pass UTC). */
+export function formatDateTime(iso: string | Date, timeZone?: string): string {
+  const d = typeof iso === "string" ? new Date(iso) : iso;
+  const f = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true, ...(timeZone ? { timeZone } : {}) });
+  return f.format(d).replace(/\s?(am|pm)/i, (_m, ap: string) => ` ${ap.toLowerCase()}`);
+}
+
 /** A quantity as stored (up to 3 dp), thousands separators, trailing zeros dropped. */
 export function formatQuantity(n: number): string {
   return n.toLocaleString("en-US", { maximumFractionDigits: 3 });

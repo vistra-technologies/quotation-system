@@ -31,6 +31,7 @@ import {
 import { lineRange } from "@/lib/quotation/line-edit";
 import type { ConfigSnapshot } from "@/lib/config-snapshot";
 import type { DiscountType } from "@/lib/quotation/types";
+import type { SnapshotBody } from "@/lib/quotation/snapshot";
 
 export const C = {
   btnS: "inline-flex items-center gap-2 whitespace-nowrap rounded-sm border border-border bg-bg-white px-4 py-2 text-[13px] font-bold text-text-body hover:bg-primary-softer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-bg-white",
@@ -53,9 +54,16 @@ export const RefreshIcon = ({ spin }: { spin?: boolean }) => (
     <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
   </svg>
 );
-const DownloadIcon = () => (
+export const DownloadIcon = () => (
   <svg {...svgProps} className={ICON}>
     <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
+  </svg>
+);
+export const HistoryIcon = () => (
+  <svg {...svgProps} className={ICON}>
+    <path d="M3 12a9 9 0 1 0 2.64-6.36L3 8" />
+    <path d="M3 3v5h5" />
+    <path d="M12 7v5l3 2" />
   </svg>
 );
 const CalendarIcon = () => (
@@ -96,6 +104,8 @@ export interface HeaderProps {
   onReset: () => void;
   onRenew: () => void;
   onExport: () => void;
+  /** Opens the History drawer (always shown, Stage 41 Batch 4). */
+  onHistory: () => void;
 }
 
 function Meta({ label, children, className, title, testId }: { label: string; children: ReactNode; className?: string; title?: string; testId?: string }) {
@@ -171,6 +181,10 @@ export function QuotationHeader(p: HeaderProps) {
               {t("actionRenew")}
             </button>
           ) : null}
+          <button type="button" data-testid="quotation-history-button" disabled={p.busy} onClick={p.onHistory} className={C.btnS}>
+            <HistoryIcon />
+            {t("historyButton")}
+          </button>
           {p.pdfDisabled ? (
             <span
               tabIndex={0}
@@ -197,12 +211,50 @@ export function QuotationHeader(p: HeaderProps) {
   );
 }
 
+/**
+ * The header of a saved version (Stage 41 Batch 4, M1 option B): "QT-xxxx rev N", no status pill, only Download PDF, and the
+ * meta band. Every value comes from the frozen copy (`SnapshotBody`), never from live project data (D8).
+ */
+export function SavedHeader({ body, revision, exporting, onDownload }: { body: SnapshotBody; revision: number; exporting: boolean; onDownload: () => void }) {
+  const t = useTranslations("quotation");
+  const { quotation: q, header: h } = body;
+  const metaItems: ReactNode[] = [
+    <Meta key="i" label={t("metaIssued")}>{formatDate(q.createdAt)}</Meta>,
+    <Meta key="v" label={t("metaValidUntil")}>{formatDate(q.validUntil)}</Meta>,
+    <Meta key="c" label={t("metaCurrency")}>{q.currency}</Meta>,
+  ];
+  if (h.company) metaItems.push(<Meta key="co" label={t("metaCompany")} className="max-w-[200px]" title={h.company}>{h.company}</Meta>);
+  if (h.endClient) metaItems.push(<Meta key="ec" label={t("metaEndClient")} className="max-w-[220px]" title={h.endClient}>{h.endClient}</Meta>);
+  if (h.preparedBy) metaItems.push(<Meta key="pb" label={t("metaPreparedBy")} testId="quotation-prepared-by">{h.preparedBy}</Meta>);
+  return (
+    <>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 data-testid="quotation-number" className="font-mono text-xl font-semibold tracking-tight text-text-heading">{t("historyVersion", { number: q.number, revision })}</h1>
+          <p className="mt-1 text-[13px] text-text-muted">
+            <span className="font-bold text-text-body">{h.projectName}</span> (#{h.projectNumber})
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2.5">
+          <button type="button" data-testid="quotation-saved-download" disabled={exporting} onClick={onDownload} className={C.btnP}>
+            <DownloadIcon />
+            {exporting ? t("exporting") : t("savedDownloadPdf")}
+          </button>
+        </div>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-3 rounded-md border border-border bg-bg-white px-5 py-3">
+        {metaItems.flatMap((m, i) => (i === 0 ? [m] : [<Divider key={`d${i}`} />, m]))}
+      </div>
+    </>
+  );
+}
+
 // ─── Banners ─────────────────────────────────────────────────────────────────
 
-const SM_BTN =
+export const SM_BTN =
   "inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-sm border border-border bg-bg-white px-3 text-xs font-bold text-text-body hover:bg-primary-softer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50";
 
-function Banner({ tone, testId, children, actions }: { tone: "warn" | "bad" | "info"; testId: string; children: ReactNode; actions?: ReactNode }) {
+export function Banner({ tone, testId, children, actions }: { tone: "warn" | "bad" | "info"; testId: string; children: ReactNode; actions?: ReactNode }) {
   const toneCls = {
     warn: "border-status-pending-border bg-status-pending-bg text-status-pending-text",
     bad: "border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] text-[var(--color-status-failed-text)]",
@@ -304,7 +356,7 @@ function Tile({ label, value, unit, sub, hi, testId }: { label: string; value: s
   );
 }
 
-export function QuotationKpis({ q, kpis, sectionCount }: { q: QuotationDto; kpis: Kpis | null; sectionCount: number }) {
+export function QuotationKpis({ q, kpis, sectionCount }: { q: Pick<QuotationDto, "totals" | "discountType" | "discount" | "taxPercent" | "lines" | "currency">; kpis: Kpis | null; sectionCount: number }) {
   const t = useTranslations("quotation");
   const incomplete = q.totals.incomplete;
   const sub = incomplete
@@ -614,7 +666,7 @@ const CustomTag = () => (
   </span>
 );
 
-export function QuotationLines({ q, snapshot, edit = null, other = null }: { q: QuotationDto; snapshot: ConfigSnapshot | null; edit?: LineEditCtl | null; other?: OtherEditCtl | null }) {
+export function QuotationLines({ q, snapshot, edit = null, other = null }: { q: Pick<QuotationDto, "lines" | "currency">; snapshot: ConfigSnapshot | null; edit?: LineEditCtl | null; other?: OtherEditCtl | null }) {
   const t = useTranslations("quotation");
   const to = useTranslations("otherItems");
   const otherCount = q.lines.filter((l) => l.source === "OTHER").length;
@@ -763,7 +815,7 @@ function DiscountToggle({ type, currency, onChange, disabled }: { type: Discount
   );
 }
 
-export function QuotationTotals({ q, canEdit, edit, onEdit }: { q: QuotationDto; canEdit: boolean; edit: TotalsEdit | null; onEdit: () => void }) {
+export function QuotationTotals({ q, canEdit, edit, onEdit }: { q: Pick<QuotationDto, "totals" | "discountType" | "discount" | "currency" | "extraCharges" | "taxPercent">; canEdit: boolean; edit: TotalsEdit | null; onEdit: () => void }) {
   const t = useTranslations("quotation");
   const tt = q.totals;
   const row = (label: string, value: string, cls?: string, testId?: string) => (

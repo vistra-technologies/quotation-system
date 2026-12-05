@@ -1981,3 +1981,160 @@ test.describe("quotation history (Stage 41 Batch 3)", () => {
     }
   });
 });
+
+// ─── quotation History UI (Stage 41 Batch 4, M1 options A and B, Q-D78) ──────────────────────────────────────────
+// In THIS file for the same reason as the history API block: the quotation needs Test Org item prices.
+
+test.describe("quotation History UI (Stage 41 Batch 4)", () => {
+  test("UI AC1 + AC2 + AC3: History always shown, empty state; Export PDF saves the copy first and the PDF comes from it; unchanged re-export adds nothing; a failed save shows an error and builds no PDF; the saved view is read only, frozen and rebuilds the PDF", async ({ browser, run, f, as, url }) => {
+    test.setTimeout(600_000);
+    const { projectId, q0, restore } = await quotedWall(f, as, url);
+    try {
+      const o = await openAs(browser, run, "admin");
+      try {
+        const page = o.page;
+        const main = page.getByRole("main");
+        await page.goto(orgTarget(run, `/projects/${projectId}/quotation`));
+        await expect(main.getByTestId("quotation-number")).toHaveText(q0.number);
+        const historyBtn = main.getByTestId("quotation-history-button");
+        await expect(historyBtn).toBeVisible();
+        await expect.poll(() => isHydrated(historyBtn)).toBe(true);
+
+        // empty state: no copy yet; the drawer is 720 px wide and names the quotation
+        await historyBtn.click();
+        const drawer = page.getByRole("dialog", { name: "History" });
+        await expect(drawer.getByTestId("quotation-history-empty")).toContainText("No saved versions yet");
+        await expect(drawer).toContainText(q0.number);
+        expect(Math.round((await drawer.boundingBox())!.width)).toBe(720);
+        await page.keyboard.press("Escape");
+        await expect(drawer).toHaveCount(0);
+
+        // a failed save (stubbed 500) shows the error and builds no PDF; nothing was saved
+        let downloads = 0;
+        page.on("download", () => { downloads += 1; });
+        await page.route("**/quotation/snapshots", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Stubbed failure" }) }) : route.continue()));
+        const exportBtn = main.getByRole("button", { name: "Export PDF" });
+        await exportBtn.click();
+        await expect(page.getByTestId("quotation-error")).toContainText("Stubbed failure");
+        await page.waitForTimeout(500);
+        expect(downloads).toBe(0);
+        await page.unroute("**/quotation/snapshots");
+        expect(await countQuotationSnapshots(projectId)).toBe(0);
+
+        // export: the POST comes first (201, rev 1) and the PDF downloads
+        const [post1, dl1] = await Promise.all([
+          page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/quotation/snapshots")),
+          page.waitForEvent("download"),
+          exportBtn.click(),
+        ]).then(([a, b]) => [a, b] as const);
+        expect(post1.status(), await post1.text()).toBe(201);
+        expect(dl1.suggestedFilename()).toBe(`quotation-${q0.number}.pdf`);
+        const pdf1 = fs.readFileSync((await dl1.path())!).toString("latin1");
+        for (const code of q0.lines.map((l) => l.code)) expect(pdf1.includes(code), `PDF has ${code}`).toBe(true);
+
+        // unchanged re-export: 200, still one copy
+        const [post2] = await Promise.all([
+          page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/quotation/snapshots")),
+          page.waitForEvent("download"),
+          exportBtn.click(),
+        ]);
+        expect(post2.status(), await post2.text()).toBe(200);
+        expect(await countQuotationSnapshots(projectId)).toBe(1);
+
+        // the quotation moves on (live edits through the API), the copy must not
+        const header = await body<{ quotation: { totals: { grandTotal: string }; lines: { code: string }[] } }>(await as.admin.get(qUrl(url, projectId)), 200);
+        const renamed = `${run.prefix}Renamed`;
+        const rn = await as.admin.patch(url(`/projects/${projectId}`), { data: { name: renamed } });
+        expect(rn.status(), await rn.text()).toBe(200);
+        const tax = await as.admin.patch(qUrl(url, projectId), { data: { taxPercent: "18" } });
+        expect(tax.status(), await tax.text()).toBe(200);
+        await page.reload();
+        await expect(main.getByTestId("quotation-number")).toHaveText(q0.number);
+        const historyBtn2 = main.getByTestId("quotation-history-button");
+        await expect.poll(() => isHydrated(historyBtn2)).toBe(true);
+        await historyBtn2.click();
+        const drawer2 = page.getByRole("dialog", { name: "History" });
+        const rows = drawer2.getByTestId("quotation-history-row");
+        await expect(rows).toHaveCount(1);
+        await expect(rows.first()).toContainText(`${q0.number} rev 1`);
+        await expect(rows.first()).toContainText(fmtMoney(header.quotation.totals.grandTotal));
+        await expect(rows.first()).toContainText("AED");
+        await expect(drawer2.getByTestId("quotation-history-tip")).toBeVisible();
+
+        // open rev 1: banner naming the exporter, Back, read only, header and totals frozen (old name, old totals)
+        await rows.first().getByTestId("quotation-history-open").click();
+        await expect(main.getByTestId("quotation-number")).toHaveText(`${q0.number} rev 1`);
+        const banner = main.getByTestId("quotation-saved-banner");
+        await expect(banner).toContainText("Saved version, read only. Exported");
+        await expect(banner).toContainText(" by ");
+        await expect(banner.getByRole("button", { name: "Back to current quotation" })).toBeVisible();
+        await expect(main).toContainText(q0.number);
+        await expect(main.getByTestId("quotation-line")).toHaveCount(q0.lines.length);
+        await expect(main.getByTestId("quotation-grand-total-tile")).toContainText(fmtMoney(header.quotation.totals.grandTotal));
+        await expect(main).not.toContainText(renamed);
+        for (const absent of ["quotation-line-edit", "quotation-line-reset", "quotation-other-edit", "quotation-other-add-empty", "quotation-history-button", "quotation-status"]) {
+          await expect(main.getByTestId(absent), absent).toHaveCount(0);
+        }
+        for (const name of ["Refresh", "Reset all prices", "Renew", "Export PDF", "Edit"]) await expect(main.getByRole("button", { name, exact: true }), name).toHaveCount(0);
+        await expect(main.getByTestId("quotation-banner-items")).toHaveCount(0);
+        await expect(main.getByTestId("quotation-banner-design")).toHaveCount(0);
+        await expect(main.getByTestId("quotation-totals")).not.toContainText("18%");
+
+        // Download PDF: rebuilt from the frozen data, saves nothing; equals the PDF the export gave (same text content)
+        const [dl3] = await Promise.all([page.waitForEvent("download"), main.getByRole("button", { name: "Download PDF", exact: true }).click()]);
+        expect(dl3.suggestedFilename()).toBe(`quotation-${q0.number}.pdf`);
+        const pdf3 = fs.readFileSync((await dl3.path())!).toString("latin1");
+        expect(pdfText(pdf3)).toEqual(pdfText(pdf1));
+        expect(await countQuotationSnapshots(projectId)).toBe(1);
+
+        // Back returns to the live quotation (with the new tax)
+        await banner.getByRole("button", { name: "Back to current quotation" }).click();
+        await expect(main.getByTestId("quotation-status")).toBeVisible();
+        await expect(main.getByTestId("quotation-history-button")).toBeVisible();
+        expect((await settledProblems(o)).filter((p) => !p.includes("status of 500"))).toEqual([]);
+      } finally {
+        await o.ctx.close();
+      }
+    } finally {
+      await restore();
+    }
+  });
+
+  test("D10: a QUOTE-only user (distributor) opens History and the same read-only saved view", async ({ browser, run, f, as, url, ledger }) => {
+    test.setTimeout(420_000);
+    const projectId = await distributorWall(f, as, url, run, ledger);
+    const codes = await materialCodes(as.admin, url, projectId);
+    const { restore } = await priceItems(as.admin, url, codes, "AED");
+    try {
+      const q0 = await quotation(await as.admin.post(qUrl(url, projectId)), 201);
+      expect((await as.distributor.post(snapUrl(url, projectId))).status()).toBe(201);
+      const o = await openAs(browser, run, "distributor");
+      try {
+        const page = o.page;
+        const main = page.getByRole("main");
+        await page.goto(orgTarget(run, `/projects/${projectId}/quotation`));
+        const historyBtn = main.getByTestId("quotation-history-button");
+        await expect.poll(() => isHydrated(historyBtn)).toBe(true);
+        await historyBtn.click();
+        await page.getByRole("dialog", { name: "History" }).getByTestId("quotation-history-open").click();
+        await expect(main.getByTestId("quotation-saved-banner")).toBeVisible();
+        await expect(main.getByTestId("quotation-number")).toHaveText(`${q0.number} rev 1`);
+        await expect(main.getByTestId("quotation-line")).toHaveCount(q0.lines.length);
+        await expect(main.getByTestId("quotation-line-edit")).toHaveCount(0);
+        await expect(main.getByTestId("quotation-line-no-price")).toHaveCount(0);
+        await expect(main.getByRole("button", { name: "Download PDF", exact: true })).toBeVisible();
+        expect(await settledProblems(o)).toEqual([]);
+      } finally {
+        await o.ctx.close();
+      }
+    } finally {
+      await restore();
+    }
+  });
+});
+
+const fmtMoney = (v: string) => Number(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** The drawn text of a jsPDF file (uncompressed, Q-D34): the "(...) Tj" operands, in order. */
+function pdfText(raw: string): string[] {
+  return [...raw.matchAll(/\(((?:\\.|[^\\)])*)\)\s*Tj/g)].map((m) => m[1]);
+}

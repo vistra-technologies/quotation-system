@@ -258,3 +258,17 @@ test("export: a foreign project and a project without a quotation are refused be
   assert.deepEqual(noq, { kind: "noQuotation" });
   assert.equal(locked.length, 0);
 });
+
+test("parity (Stage 41 Batch 4): the PDF built from a saved copy equals the PDF built from the live view at the same moment", () => {
+  const live = JSON.parse(JSON.stringify(view())) as Parameters<typeof buildQuotationPdf>[0];
+  const livePdf = buildQuotationPdf(
+    live,
+    { orgName: HEADER.orgName, projectName: HEADER.projectName, projectNumber: HEADER.projectNumber, projectLocation: HEADER.projectLocation, preparedBy: "Ritika", company: HEADER.company, endClient: HEADER.endClient, snapshot: CT as never },
+    LABELS,
+  );
+  const stored = JSON.parse(JSON.stringify(buildSnapshotBody({ view: view(), header: { ...HEADER, preparedBy: "Ritika" }, configSnapshot: CT as never, calcSummary: SUMMARY })));
+  const { q, ctx } = snapshotPdfArgs(readSnapshotBody(stored));
+  const copyPdf = buildQuotationPdf(q, ctx, LABELS);
+  // footerPage is a function (same LABELS instance); everything else is data and must be identical.
+  assert.deepEqual({ ...copyPdf, footerPage: undefined }, { ...livePdf, footerPage: undefined });
+});

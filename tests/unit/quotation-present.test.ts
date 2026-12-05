@@ -153,3 +153,9 @@ test("percent label drops trailing zeros", () => {
   assert.equal(percentLabel("100"), "100");
   assert.equal(percentLabel("0.00"), "0");
 });
+
+test("formatDateTime: day, month, year, 12 hour time with lowercase am/pm", async () => {
+  const { formatDateTime } = await import("../../lib/quotation/present");
+  assert.equal(formatDateTime("2026-12-02T10:15:00Z", "UTC"), "2 Dec 2026, 10:15 am");
+  assert.equal(formatDateTime("2026-11-27T14:30:00Z", "UTC"), "27 Nov 2026, 2:30 pm");
+});
