@@ -17,6 +17,9 @@
  * - Create/Refresh/Reset no longer have a `missingPrices` outcome (Q-D49; unpriced lines allowed).
  * - `subtotal`/`grandTotal` written as null when any line is unpriced (S40-D11).
  * - Stage 40 Batch 4: Other-section lines appended in create/Refresh; `itemsChanged` flag in the view (S40-D8).
+ * Stage 41 (S41-3): `itemsChanged` is a content comparison of the Other lines against `Project.extraItems` (the view
+ * gets the stored list); the row-level Other writes of the quotation page live in lib/data/extra-items.ts and reuse
+ * the helpers exported here (same lock, loaders, totals and view).
  */
 import type { Prisma } from "@/app/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -42,7 +45,7 @@ const DEFAULT_EXTRA_CHARGES: ExtraChargeRow[] = [
   { label: "Installation", amount: "0.00" },
 ];
 
-const QUOTATION_SELECT = {
+export const QUOTATION_SELECT = {
   id: true,
   projectId: true,
   externalCompanyId: true,
@@ -79,7 +82,7 @@ export type QuotationOutcome =
 
 // ─── loaders ────────────────────────────────────────────────────────────────────────────────────────────
 
-async function ownedProject(db: Tx | typeof prisma, session: SessionData, projectId: string) {
+export async function ownedProject(db: Tx | typeof prisma, session: SessionData, projectId: string) {
   return db.project.findFirst({
     where: { id: projectId, ...ownedProjectWhere(session) },
     select: { id: true, currency: true, externalCompanyId: true, extraItems: true, extraItemsUpdatedAt: true },
@@ -87,7 +90,7 @@ async function ownedProject(db: Tx | typeof prisma, session: SessionData, projec
 }
 
 /** Load InventoryItem data for all INVENTORY-kind extra items (pack data needed for quantity rounding). */
-async function loadInventoryItems(
+export async function loadInventoryItems(
   db: Tx | typeof prisma,
   orgId: string,
   items: ExtraItem[],
@@ -138,7 +141,7 @@ function toMaterialInputs(json: unknown): MaterialLineInput[] {
 }
 
 /** One org-scoped ItemPrice query for the codes in `currency`, as integer cents. */
-async function loadPrices(db: Tx | typeof prisma, organizationId: string, currency: string, codes: string[]): Promise<Map<string, PriceInfo>> {
+export async function loadPrices(db: Tx | typeof prisma, organizationId: string, currency: string, codes: string[]): Promise<Map<string, PriceInfo>> {
   const map = new Map<string, PriceInfo>();
   const unique = [...new Set(codes)];
   if (unique.length === 0) return map;
@@ -155,7 +158,7 @@ async function loadPrices(db: Tx | typeof prisma, organizationId: string, curren
   return map;
 }
 
-async function lockRow(tx: Tx, table: "Quotation" | "Project", id: string) {
+export async function lockRow(tx: Tx, table: "Quotation" | "Project", id: string) {
   if (table === "Quotation") await tx.$queryRaw`SELECT "id" FROM "Quotation" WHERE "id" = ${id} FOR UPDATE`;
   else await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${id} FOR UPDATE`;
 }
@@ -172,13 +175,13 @@ async function creatorName(db: Tx | typeof prisma, organizationId: string, userI
   return u.name.trim() !== "" ? u.name : u.username;
 }
 
-async function viewOf(
+export async function viewOf(
   db: Tx | typeof prisma,
   session: SessionData,
   row: QuotationRow,
   projectCurrency: string,
   calcComputedAt: Date | null,
-  extraItemsUpdatedAt: Date | null = null,
+  other: { extraItems: unknown; extraItemsUpdatedAt: Date | null },
 ): Promise<QuotationView> {
   // Q-D34: the price range is staff-only; an external user never receives it.
   return serializeQuotation(row, {
@@ -187,12 +190,13 @@ async function viewOf(
     now: new Date(),
     showRange: !session.isExternal,
     createdByName: await creatorName(db, session.organizationId, row.createdByUserId),
-    extraItemsUpdatedAt,
+    extraItemsUpdatedAt: other.extraItemsUpdatedAt,
+    extraItems: other.extraItems,
   });
 }
 
 /** The values written whenever lines or inputs change: totals recomputed from them, never from the client. */
-function totalsData(
+export function totalsData(
   lines: ReadonlyArray<QuotationLine>,
   inputs: { extraCharges: ExtraChargeRow[]; discountType: DiscountType; discount: number; taxHundredths: number },
 ) {
@@ -203,7 +207,7 @@ function totalsData(
   };
 }
 
-function currentInputs(row: QuotationRow) {
+export function currentInputs(row: QuotationRow) {
   const extraCharges: ExtraChargeRow[] = Array.isArray(row.extraCharges)
     ? (row.extraCharges as ExtraChargeRow[])
     : DEFAULT_EXTRA_CHARGES;
@@ -231,7 +235,7 @@ export async function getQuotation(session: SessionData, projectId: string): Pro
     where: { projectId, organizationId: session.organizationId },
     select: { computedAt: true },
   });
-  return { kind: "ok", quotation: await viewOf(prisma, session, row, project.currency, calc?.computedAt ?? null, project.extraItemsUpdatedAt) };
+  return { kind: "ok", quotation: await viewOf(prisma, session, row, project.currency, calc?.computedAt ?? null, project) };
 }
 
 // ─── create ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -289,7 +293,7 @@ async function createOnce(session: SessionData, projectId: string): Promise<Quot
         },
         select: QUOTATION_SELECT,
       });
-      return { kind: "ok", quotation: await viewOf(tx, session, row, project.currency, calc.computedAt, project.extraItemsUpdatedAt) };
+      return { kind: "ok", quotation: await viewOf(tx, session, row, project.currency, calc.computedAt, project) };
     });
   } catch (err) {
     if (typeof err === "object" && err !== null && "code" in err && (err as { code: string }).code === "P2002") {
@@ -336,7 +340,7 @@ async function withLockedQuotation(
 async function finish(session: SessionData, l: Locked, data: Prisma.QuotationUpdateInput): Promise<QuotationOutcome> {
   const row = await l.tx.quotation.update({ where: { id: l.row.id }, data, select: QUOTATION_SELECT });
   const calc = await l.tx.projectCalculation.findFirst({ where: { projectId: row.projectId }, select: { computedAt: true } });
-  return { kind: "ok", quotation: await viewOf(l.tx, session, row, l.project.currency, calc?.computedAt ?? null, l.project.extraItemsUpdatedAt) };
+  return { kind: "ok", quotation: await viewOf(l.tx, session, row, l.project.currency, calc?.computedAt ?? null, l.project) };
 }
 
 /**

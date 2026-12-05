@@ -4,7 +4,7 @@
  * lib/quotation/totals.ts (totals include Other lines).
  *
  * Tests:
- *   - parseExtraItemsInput: array rules, UUID id, duplicate id, INVENTORY / FREE shape
+ *   - parseNewRow / parseRowPatch / addRow / editRow / removeRow (Stage 41, D1): the row rules of both route families
  *   - buildOtherLines: INVENTORY pack conversion; FREE line shape (code "", null price)
  *   - refreshOtherLines: carry-over by code (INVENTORY) and by key (FREE); null-to-priced;
  *     no-range-to-range; currency-change drops carry-over
@@ -16,107 +16,136 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseExtraItemsInput, buildOtherLines, refreshOtherLines, type ExtraItem, type InventoryItemData } from "../../lib/extra-items";
+import { addRow, buildOtherLines, editRow, parseNewRow, parseRowPatch, refreshOtherLines, removeRow, type ExtraItem, type InventoryItemData } from "../../lib/extra-items";
 import { repriceLines } from "../../lib/quotation/lines";
 import { computeTotals } from "../../lib/quotation/totals";
 import { isItemsChanged } from "../../lib/quotation/meta";
 import type { PriceInfo, QuotationLine } from "../../lib/quotation/types";
 
-// ─── parseExtraItemsInput ─────────────────────────────────────────────────────
+// ─── parseNewRow ──────────────────────────────────────────────────────────────
 
-test("parseExtraItemsInput: empty array returns []", () => {
-  const r = parseExtraItemsInput([]);
-  assert.deepEqual(r, []);
+const U1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const U2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const U3 = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const inv = (id: string, code: string, quantity = 1): ExtraItem => ({ id, kind: "INVENTORY", code, quantity });
+const free = (id: string, name: string, quantity = 1, unit = "pieces"): ExtraItem => ({ id, kind: "FREE", name, quantity, unit });
+
+function err(r: { ok: boolean }): string {
+  assert.equal(r.ok, false);
+  return (r as { ok: false; error: string }).error;
+}
+
+test("parseNewRow: price key is refused on both families (Q-D48)", () => {
+  assert.match(err(parseNewRow({ kind: "FREE", name: "x", quantity: 1, unit: "pieces", price: "1.00" }, true)), /price/);
+  assert.match(err(parseNewRow({ kind: "FREE", name: "x", quantity: 1, unit: "pieces", price: "1.00" }, false)), /price/);
 });
 
-test("parseExtraItemsInput: >50 rows returns error string", () => {
-  const rows = Array.from({ length: 51 }, (_, i) => ({ kind: "FREE", name: `Item ${i}`, quantity: 1, unit: "pieces" }));
-  const r = parseExtraItemsInput(rows);
-  assert.equal(typeof r, "string");
-  assert.ok((r as string).includes("at most 50"));
+test("parseNewRow: unitPrice is refused on the Summary family and ignored on the quotation family", () => {
+  const body = { kind: "FREE", name: "x", quantity: 1, unit: "pieces", unitPrice: "5.00" };
+  assert.match(err(parseNewRow(body, false)), /unitPrice/);
+  const r = parseNewRow(body, true);
+  assert.equal(r.ok, true);
+  // the stored row never carries a price key
+  assert.deepEqual(Object.keys((r as { ok: true; value: ExtraItem }).value).sort(), ["id", "kind", "name", "quantity", "unit"]);
 });
 
-test("parseExtraItemsInput: price field on any row returns error", () => {
-  const r = parseExtraItemsInput([{ kind: "FREE", name: "x", quantity: 1, unit: "pieces", price: "1.00" }]);
-  assert.equal(typeof r, "string");
-  assert.ok((r as string).includes("price"));
+test("parseNewRow: unknown kind, non-object body", () => {
+  assert.match(err(parseNewRow({ kind: "CUSTOM", name: "x", quantity: 1 }, false)), /kind/);
+  assert.match(err(parseNewRow([], false)), /object/);
+  assert.match(err(parseNewRow(null, false)), /object/);
 });
 
-test("parseExtraItemsInput: unknown kind returns error", () => {
-  const r = parseExtraItemsInput([{ kind: "CUSTOM", name: "x", quantity: 1 }]);
-  assert.equal(typeof r, "string");
-  assert.ok((r as string).includes("kind"));
+test("parseNewRow: non-UUID id is refused, UUID id kept, absent id server-assigned", () => {
+  assert.match(err(parseNewRow({ id: "not-a-uuid", kind: "FREE", name: "x", quantity: 1, unit: "pieces" }, false)), /UUID/);
+  const kept = parseNewRow({ id: U1, kind: "FREE", name: "x", quantity: 1, unit: "pieces" }, false);
+  assert.equal((kept as { ok: true; value: ExtraItem }).value.id, U1);
+  const auto = parseNewRow({ kind: "FREE", name: "x", quantity: 1, unit: "pieces" }, false);
+  assert.match((auto as { ok: true; value: ExtraItem }).value.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
 });
 
-test("parseExtraItemsInput: non-UUID row id returns error", () => {
-  const r = parseExtraItemsInput([{ id: "not-a-uuid", kind: "FREE", name: "x", quantity: 1, unit: "pieces" }]);
-  assert.equal(typeof r, "string");
-  assert.ok((r as string).includes("UUID"), `expected UUID error, got: ${r}`);
+test("parseNewRow: FREE rules (name 1 to 120 trimmed, unit from lib/units, quantity above 0 with at most 3 decimals)", () => {
+  assert.match(err(parseNewRow({ kind: "FREE", quantity: 1, unit: "pieces" }, false)), /name/);
+  assert.match(err(parseNewRow({ kind: "FREE", name: "   ", quantity: 1, unit: "pieces" }, false)), /name/);
+  assert.match(err(parseNewRow({ kind: "FREE", name: "x".repeat(121), quantity: 1, unit: "pieces" }, false)), /120/);
+  assert.match(err(parseNewRow({ kind: "FREE", name: "x", quantity: 1 }, false)), /unit/);
+  assert.match(err(parseNewRow({ kind: "FREE", name: "x", quantity: 1, unit: "lightyears" }, false)), /unit/);
+  assert.match(err(parseNewRow({ kind: "FREE", name: "x", quantity: 0, unit: "pieces" }, false)), /quantity/);
+  assert.match(err(parseNewRow({ kind: "FREE", name: "x", quantity: 1.0001, unit: "pieces" }, false)), /3 decimal/);
+  const ok = parseNewRow({ kind: "FREE", name: "  Delivery  ", quantity: 0.125, unit: "pieces" }, false);
+  assert.deepEqual({ ...(ok as { ok: true; value: ExtraItem }).value, id: "x" }, { id: "x", kind: "FREE", name: "Delivery", quantity: 0.125, unit: "pieces" });
 });
 
-test("parseExtraItemsInput: duplicate row ids return error", () => {
-  const uuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-  const r = parseExtraItemsInput([
-    { id: uuid, kind: "FREE", name: "first", quantity: 1, unit: "pieces" },
-    { id: uuid, kind: "FREE", name: "second", quantity: 1, unit: "pieces" },
-  ]);
-  assert.equal(typeof r, "string");
-  assert.ok((r as string).includes("duplicate"), `expected duplicate error, got: ${r}`);
+test("parseNewRow: INVENTORY rules (code required and trimmed, quantity above 0)", () => {
+  assert.match(err(parseNewRow({ kind: "INVENTORY", quantity: 1 }, false)), /code/);
+  assert.match(err(parseNewRow({ kind: "INVENTORY", code: "  ", quantity: 1 }, false)), /code/);
+  assert.match(err(parseNewRow({ kind: "INVENTORY", code: "GL-10", quantity: 0 }, false)), /quantity/);
+  const ok = parseNewRow({ kind: "INVENTORY", code: " GL-10 ", quantity: 2.5 }, false);
+  const v = (ok as { ok: true; value: ExtraItem }).value;
+  assert.equal(v.kind, "INVENTORY");
+  assert.equal((v as { code: string }).code, "GL-10");
 });
 
-test("parseExtraItemsInput: UUID id is accepted and preserved", () => {
-  const uuid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-  const r = parseExtraItemsInput([{ id: uuid, kind: "FREE", name: "x", quantity: 1, unit: "pieces" }]);
-  assert.ok(Array.isArray(r));
-  assert.equal((r as ExtraItem[])[0].id, uuid);
+// ─── parseRowPatch ────────────────────────────────────────────────────────────
+
+test("parseRowPatch: needs at least one field, unknown keys refused", () => {
+  assert.match(err(parseRowPatch({}, false, false)), /at least one/);
+  assert.match(err(parseRowPatch({ code: "X" }, false, false)), /Unknown field: code/);
+  assert.match(err(parseRowPatch({ kind: "FREE" }, false, false)), /Unknown field: kind/);
+  assert.match(err(parseRowPatch({ price: 1 }, false, false)), /price/);
 });
 
-test("parseExtraItemsInput: absent id is replaced with a server-assigned UUID", () => {
-  const r = parseExtraItemsInput([{ kind: "FREE", name: "x", quantity: 1, unit: "pieces" }]);
-  assert.ok(Array.isArray(r));
-  const id = (r as ExtraItem[])[0].id;
-  assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+test("parseRowPatch: unitPrice alone is a valid patch on the quotation family only", () => {
+  assert.equal(parseRowPatch({ unitPrice: "5.00" }, true, true).ok, true);
+  assert.match(err(parseRowPatch({ unitPrice: "5.00" }, false, true)), /unitPrice/);
 });
 
-test("parseExtraItemsInput: duplicate INVENTORY codes return error", () => {
-  const r = parseExtraItemsInput([
-    { kind: "INVENTORY", code: "GL-10", quantity: 1 },
-    { kind: "INVENTORY", code: "GL-10", quantity: 2 },
-  ]);
-  assert.equal(typeof r, "string");
-  assert.ok((r as string).includes("duplicate"), `expected duplicate code error, got: ${r}`);
+test("parseRowPatch: validates each present field", () => {
+  assert.match(err(parseRowPatch({ quantity: -1 }, false, false)), /quantity/);
+  assert.match(err(parseRowPatch({ name: "" }, false, false)), /name/);
+  assert.match(err(parseRowPatch({ unit: "lightyears" }, false, false)), /unit/);
+  const ok = parseRowPatch({ quantity: 3, name: " New ", unit: "metres" }, false, false);
+  assert.deepEqual((ok as { ok: true; value: unknown }).value, { quantity: 3, name: "New", unit: "metres" });
 });
 
-test("parseExtraItemsInput: FREE missing unit returns error", () => {
-  const r = parseExtraItemsInput([{ kind: "FREE", name: "x", quantity: 1 }]);
-  assert.equal(typeof r, "string");
-  assert.ok((r as string).includes("unit"), `expected unit error, got: ${r}`);
+// ─── list operations (addRow, editRow, removeRow) ─────────────────────────────
+
+test("addRow: appends; 51st row refused; same Inventory code refused (D4); duplicate id refused", () => {
+  const list = [inv(U1, "GL-10")];
+  const a = addRow(list, free(U2, "Delivery"));
+  assert.equal(a.ok, true);
+  assert.equal((a as { items: ExtraItem[] }).items.length, 2);
+  assert.deepEqual(list.length, 1, "input list is not mutated");
+  const dup = addRow(list, inv(U2, "GL-10", 5));
+  assert.equal((dup as { reason: string }).reason, "duplicateCode");
+  const dupId = addRow(list, free(U1, "Other"));
+  assert.equal((dupId as { reason: string }).reason, "duplicateId");
+  const full = Array.from({ length: 50 }, (_, i) => free(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, `n${i}`));
+  assert.equal((addRow(full, free(U3, "x")) as { reason: string }).reason, "full");
+  assert.equal(addRow(full.slice(1), free(U3, "x")).ok, true);
 });
 
-test("parseExtraItemsInput: FREE unknown unit returns error", () => {
-  const r = parseExtraItemsInput([{ kind: "FREE", name: "x", quantity: 1, unit: "lightyears" }]);
-  assert.equal(typeof r, "string");
-  assert.ok((r as string).includes("unit"), `expected unit error, got: ${r}`);
+test("addRow: two custom rows may share a name; the code rule is Inventory only", () => {
+  assert.equal(addRow([free(U1, "Same")], free(U2, "Same")).ok, true);
 });
 
-test("parseExtraItemsInput: INVENTORY zero quantity returns error", () => {
-  const r = parseExtraItemsInput([{ kind: "INVENTORY", code: "GL-10", quantity: 0 }]);
-  assert.equal(typeof r, "string");
-  assert.ok((r as string).includes("quantity"), `expected quantity error, got: ${r}`);
+test("editRow: Inventory takes quantity only; custom takes name, quantity and unit; others untouched", () => {
+  const list = [inv(U1, "GL-10", 2), free(U2, "Delivery", 1, "pieces")];
+  const q = editRow(list, U1, { quantity: 7 }) as { ok: true; items: ExtraItem[]; row: ExtraItem };
+  assert.deepEqual(q.items[0], inv(U1, "GL-10", 7));
+  assert.deepEqual(q.items[1], list[1]);
+  assert.equal(editRow(list, U1, { name: "x" }).ok, false);
+  assert.equal(editRow(list, U1, { unit: "metres" }).ok, false);
+  const f = editRow(list, U2, { name: "Fee", unit: "set" }) as { ok: true; items: ExtraItem[] };
+  assert.deepEqual(f.items[1], free(U2, "Fee", 1, "set"));
+  assert.equal((editRow(list, U3, { quantity: 1 }) as { reason: string }).reason, "rowNotFound");
 });
 
-test("parseExtraItemsInput: valid INVENTORY and FREE rows both returned", () => {
-  const uuid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
-  const r = parseExtraItemsInput([
-    { id: uuid, kind: "INVENTORY", code: "GL-10", quantity: 2.5 },
-    { kind: "FREE", name: "Delivery", quantity: 1, unit: "pieces" },
-  ]);
-  assert.ok(Array.isArray(r));
-  const items = r as ExtraItem[];
-  assert.equal(items.length, 2);
-  assert.equal(items[0].kind, "INVENTORY");
-  assert.equal(items[0].id, uuid);
-  assert.equal(items[1].kind, "FREE");
+test("removeRow: drops the row; a missing row is rowNotFound", () => {
+  const list = [inv(U1, "GL-10"), free(U2, "Delivery")];
+  const r = removeRow(list, U1) as { ok: true; items: ExtraItem[]; row: null };
+  assert.deepEqual(r.items, [list[1]]);
+  assert.equal(r.row, null);
+  assert.equal((removeRow(list, U3) as { reason: string }).reason, "rowNotFound");
 });
 
 // ─── buildOtherLines ─────────────────────────────────────────────────────────

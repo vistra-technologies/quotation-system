@@ -8,12 +8,10 @@ import {
   filterPicker,
   parseQuantity,
   pickerChips,
-  toPutRows,
   type PickerItem,
 } from "@/lib/extra-items-ui";
 import { sectionsOf, lineKey } from "@/lib/quotation/present";
 import { buildOtherPdfTable } from "@/lib/summary/pdf-rows";
-import type { EnrichedExtraItem } from "@/lib/extra-items";
 
 const items: PickerItem[] = [
   { code: "GL-10", name: "Clear glass 10 mm", unit: "m²", componentTypeId: "t-glass" },
@@ -52,17 +50,6 @@ test("filterPicker: search on code or name within the chip", () => {
   assert.deepEqual(filterPicker(items, "", "none").map((i) => i.code), ["SIL-CLR"]);
   assert.deepEqual(filterPicker(items, "", "t-glass").map((i) => i.code), ["GL-10"]);
   assert.deepEqual(filterPicker(items, "hinge", "t-glass"), []);
-});
-
-test("toPutRows: enrichment fields are dropped and no price key exists", () => {
-  const rows: EnrichedExtraItem[] = [
-    { id: "a", kind: "INVENTORY", code: "GL-10", quantity: 2, itemName: "Clear glass", itemUnit: "m²" },
-    { id: "b", kind: "FREE", name: "Sticker", quantity: 3, unit: "metres" },
-  ];
-  const out = toPutRows(rows) as Array<Record<string, unknown>>;
-  assert.deepEqual(out[0], { id: "a", kind: "INVENTORY", code: "GL-10", quantity: 2 });
-  assert.deepEqual(out[1], { id: "b", kind: "FREE", name: "Sticker", quantity: 3, unit: "metres" });
-  assert.ok(out.every((r) => !("price" in r)));
 });
 
 test("sectionsOf: Other lines group by source (never by slot), come last, titled 'Other'", () => {

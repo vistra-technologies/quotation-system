@@ -11,6 +11,7 @@ import { centsToFixed, decimalToCents, toFixed2 } from "@/lib/money";
 import { anyLineEdited } from "./lines";
 import { deriveStatus, formatQuotationNumber, isDesignChanged, isItemsChanged } from "./meta";
 import { computeTotals, type Totals } from "./totals";
+import { isOtherItemsChanged, parseStoredExtraItems } from "@/lib/extra-items";
 import type { DiscountType, ExtraChargeRow, QuotationLine, QuotationStatus } from "./types";
 
 type Dec = { toString(): string };
@@ -76,8 +77,13 @@ export interface ViewContext {
    * never receives the org's price floor. `anyLineEdited` stays (the Reset button state).
    */
   showRange: boolean;
-  /** `Project.extraItemsUpdatedAt`: used for the `itemsChanged` flag (S40-D8). */
+  /** `Project.extraItemsUpdatedAt`: the Stage 40 `itemsChanged` rule (S40-D8), now the fallback only (S41-3). */
   extraItemsUpdatedAt?: Date | null;
+  /**
+   * `Project.extraItems` (stored JSON): `itemsChanged` is a content comparison of the quotation's Other lines against
+   * it (Stage 41, S41-3, L5). Omitted = the Stage 40 timestamp rule.
+   */
+  extraItems?: unknown;
 }
 
 /** A line as the API returns it: the range fields are present for staff only. */
@@ -118,7 +124,7 @@ export interface QuotationView {
   totals: ViewTotals & { incomplete: boolean; unpricedCount: number };
   anyLineEdited: boolean;
   designChanged: boolean;
-  /** True when Project.extraItemsUpdatedAt is after quantitiesAt (S40-D8). */
+  /** True when the quotation's Other lines differ from Project.extraItems (S41-3; Stage 40 timestamp rule as fallback). */
   itemsChanged: boolean;
   /** The quoting user's full name (M-1: "Prepared by"); null when the user was removed. */
   createdByName: string | null;
@@ -148,6 +154,12 @@ function totalsView(t: Totals): ViewTotals & { incomplete: boolean; unpricedCoun
   };
 }
 
+function itemsChangedOf(row: QuotationRow, ctx: ViewContext, lines: QuotationLine[]): boolean {
+  const legacy = isItemsChanged(ctx.extraItemsUpdatedAt ?? null, row.quantitiesAt);
+  if (ctx.extraItems === undefined) return legacy;
+  return isOtherItemsChanged(parseStoredExtraItems(ctx.extraItems), lines, legacy);
+}
+
 export function serializeQuotation(row: QuotationRow, ctx: ViewContext): QuotationView {
   const lines = rowLines(row);
   const t = rowTotals(row);
@@ -168,7 +180,7 @@ export function serializeQuotation(row: QuotationRow, ctx: ViewContext): Quotati
     totals: totalsView(t),
     anyLineEdited: anyLineEdited(lines),
     designChanged: isDesignChanged(ctx.calcComputedAt, row.quantitiesAt),
-    itemsChanged: isItemsChanged(ctx.extraItemsUpdatedAt ?? null, row.quantitiesAt),
+    itemsChanged: itemsChangedOf(row, ctx, lines),
     createdByName: ctx.createdByName ?? null,
     pricedAt: row.pricedAt,
     quantitiesAt: row.quantitiesAt,

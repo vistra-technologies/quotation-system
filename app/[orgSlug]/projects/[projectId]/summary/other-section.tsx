@@ -3,8 +3,8 @@
 /**
  * Summary "Other" section (Stage 40 Batch 5, signed-off mockup M5 rev 2; Q-D45, Q-D48, Q-D52, Q-D65 to Q-D67).
  * Rendered as the last <tbody> of the Material List table. No price anywhere. The rows are server props only: every
- * add, edit and delete is a PUT of the whole list followed by `router.refresh()`, so the table, the notices and the
- * PDF rows all come from the same server render. Hidden until the first item is added (empty = only the foot row for
+ * add, edit and delete is ONE row-level call (POST, PATCH or DELETE .../extra-items, Stage 41 D1) followed by
+ * `router.refresh()`, so the table, the notices and the PDF rows all come from the same server render. Hidden until the first item is added (empty = only the foot row for
  * editors); read-only viewers (project not Draft) see no entry point.
  */
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
@@ -27,7 +27,6 @@ import {
   pickerChips,
   rowName,
   rowUnit,
-  toPutRows,
   type PickerItem,
 } from "@/lib/extra-items-ui";
 import { DrawerShell } from "../../../admin/inventory/_drawer-shell";
@@ -78,12 +77,15 @@ export function OtherSection({ orgSlug, projectId, rows, canEdit }: OtherSection
 
   const url = `/api/v1/orgs/${orgSlug}/projects/${projectId}/extra-items`;
 
-  /** PUT the whole list. True on success (the page is then refreshed from the server). */
-  const put = useCallback(async (next: unknown[], failure: string): Promise<boolean> => {
+  /** One row-level write (add: POST; edit: PATCH `/<rowId>`; remove: DELETE `/<rowId>`). True on success (the page is then refreshed from the server). */
+  const write = useCallback(async (method: "POST" | "PATCH" | "DELETE", rowId: string | null, payload: unknown, failure: string): Promise<boolean> => {
     setSaving(true);
     setError(null);
     try {
-      const res = await fetch(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ extraItems: next }) });
+      const res = await fetch(rowId ? `${url}/${rowId}` : url, {
+        method,
+        ...(payload === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }),
+      });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         setError(apiErrorMessage(body, failure));
@@ -99,7 +101,6 @@ export function OtherSection({ orgSlug, projectId, rows, canEdit }: OtherSection
     }
   }, [url, router]);
 
-  const base = toPutRows(rows);
   const full = rows.length >= MAX_OTHER_ROWS;
 
   function openMenu(e: React.MouseEvent<HTMLButtonElement>) {
@@ -196,7 +197,7 @@ export function OtherSection({ orgSlug, projectId, rows, canEdit }: OtherSection
           error={error}
           onClose={() => { setDrawer(null); setError(null); }}
           onAdd={async (item, quantity) => {
-            const ok = await put([...base, { kind: "INVENTORY", code: item.code, quantity }], t("saveFailed"));
+            const ok = await write("POST", null, { kind: "INVENTORY", code: item.code, quantity }, t("saveFailed"));
             if (ok) setDrawer(null);
           }}
         />
@@ -209,10 +210,9 @@ export function OtherSection({ orgSlug, projectId, rows, canEdit }: OtherSection
           error={error}
           onClose={() => { setDrawer(null); setError(null); }}
           onSubmit={async (values) => {
-            const next = editing
-              ? base.map((b) => ((b as { id: string }).id === editing.id ? { ...(b as object), ...values } : b))
-              : [...base, { kind: "FREE", ...values }];
-            const ok = await put(next, t("saveFailed"));
+            const ok = editing
+              ? await write("PATCH", editing.id, values, t("saveFailed"))
+              : await write("POST", null, { kind: "FREE", ...values }, t("saveFailed"));
             if (ok) setDrawer(null);
           }}
         />
@@ -227,7 +227,7 @@ export function OtherSection({ orgSlug, projectId, rows, canEdit }: OtherSection
         onCancel={() => { setDeleting(null); setError(null); }}
         onConfirm={async () => {
           if (!deleting) return;
-          const ok = await put(base.filter((b) => (b as { id: string }).id !== deleting.id), t("deleteFailed"));
+          const ok = await write("DELETE", deleting.id, undefined, t("deleteFailed"));
           if (ok) setDeleting(null);
         }}
       />

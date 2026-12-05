@@ -31,6 +31,12 @@ export interface QuotationLine {
   key?: string;
   /** Line source: "MATERIAL" for material lines, "OTHER" for Other-section lines (S40-D6). */
   source?: "MATERIAL" | "OTHER";
+  /**
+   * Other lines only (Stage 41, S41-3): the quantity as typed on the Summary row, kept next to the converted selling
+   * `quantity` so the items-changed content comparison can compare like with like. Absent on lines written before
+   * Stage 41 (the Stage 40 timestamp rule is then the fallback until the next Refresh).
+   */
+  sourceQuantity?: number;
 }
 
 /** The Inventory price row for one code in one currency, in integer cents. */

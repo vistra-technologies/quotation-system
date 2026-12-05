@@ -1,6 +1,6 @@
 /**
  * Pure logic behind the Summary "Other" section UI (Stage 40 Batch 5, M5; Q-D65, Q-D66). No React, no I/O,
- * client-safe. The server (`parseExtraItemsInput`) stays the authority; these helpers only mirror its rules so
+ * client-safe. The server (`parseNewRow`, `parseRowPatch`) stays the authority; these helpers only mirror its rules so
  * Add and Save can be disabled with the M5 messages.
  */
 import type { EnrichedExtraItem } from "@/lib/extra-items";
@@ -74,15 +74,6 @@ export function filterPicker(items: PickerItem[], q: string, chip: string): Pick
     if (chip === "none" ? i.componentTypeId !== null : chip !== "all" && i.componentTypeId !== chip) return false;
     return needle === "" || `${i.code} ${i.name}`.toLowerCase().includes(needle);
   });
-}
-
-/** The PUT body rows from the stored list: enrichment fields (`itemName`, `itemUnit`) are dropped. */
-export function toPutRows(rows: EnrichedExtraItem[]): unknown[] {
-  return rows.map((r) =>
-    r.kind === "INVENTORY"
-      ? { id: r.id, kind: "INVENTORY", code: r.code, quantity: r.quantity }
-      : { id: r.id, kind: "FREE", name: r.name, quantity: r.quantity, unit: r.unit },
-  );
 }
 
 /** Display name and unit of a row (Inventory rows read them from the item). */

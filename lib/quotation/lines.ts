@@ -159,7 +159,15 @@ export function repriceLines(existing: ReadonlyArray<QuotationLine>, prices: Rea
       // A line with a current ItemPrice: reset to the Inventory price (edits discarded).
       // Preserve key and source from the existing line so Other lines keep their row id and
       // section membership (CRITICAL: withPrice always writes key=code, source="MATERIAL").
-      if (p) return { ...atCurrentPrice(l, p), key: l.key ?? l.code, source: l.source ?? "MATERIAL" };
+      // Stage 41: an Other line also keeps `sourceQuantity` (withPrice builds a fresh object without it).
+      if (p) {
+        return {
+          ...atCurrentPrice(l, p),
+          key: l.key ?? l.code,
+          source: l.source ?? "MATERIAL",
+          ...(l.sourceQuantity !== undefined ? { sourceQuantity: l.sourceQuantity } : {}),
+        };
+      }
       // No current price: leave untouched (S40-D7: a typed price or null carries through)
       return l;
     }),
