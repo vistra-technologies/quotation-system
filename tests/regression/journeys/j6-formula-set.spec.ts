@@ -325,9 +325,9 @@ test("J6: formula set author → assign → new version → assign → what pinn
         const line10 = calc10.materialList.find((l) => l.code === dg10);
         expect(line10, "door glass for thickness 10 bills as its own line").toBeTruthy();
         expect(line10).toMatchObject({ unit: "m²" });
-        // Q-D68: the 2000 x 3000 door cell bills (2000 - 220) x (3000 - 175) / 1e6 = 5.0285 m2 (exact, not whole packs)
+        // Q-D68: the 2000 x 3000 door cell bills (2000 - 220) x (3000 - 175) / 1e6 = 5.0285 m2 (requirement exact; quantity rounded to 2 decimal places, not whole packs)
         expect(line10!.requirement).toBeCloseTo(5.0285, 6);
-        expect(line10!.quantity).toBeCloseTo(5.0285, 6);
+        expect(line10!.quantity).toBe(5.03);
         expect(calc10.materialList.find((l) => l.code === "DOOR-CLOSER")).toMatchObject({ quantity: 1 });
         expect(calc10.materialList.find((l) => l.code === "FRAMED-DOOR-SEAL")).toMatchObject({ quantity: 1 });
         // thickness 12 with no 12 item: UNRESOLVED_MATCH again; adding the 12 item resolves it and bills only that item
