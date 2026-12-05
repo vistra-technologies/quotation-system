@@ -97,3 +97,22 @@ export async function distributorWall(
   await expectSubmitted(await as.admin.post(url(`/projects/${projectId}/submit-design`)));
   return projectId;
 }
+
+/**
+ * Replaces a project's Other list through the Stage 41 row-level Summary routes (the whole-list PUT is gone, D1):
+ * removes every stored row, then adds `rows` in order (each may carry a UUID `id`). The project must be Draft.
+ * Returns the stored list (enriched) after the last write.
+ */
+export async function setOtherItems(
+  g: Guarded,
+  url: (p: string) => string,
+  projectId: string,
+  rows: Array<Record<string, unknown>>,
+): Promise<Array<{ id: string; kind: string; code?: string; name?: string; quantity: number; unit?: string }>> {
+  const base = url(`/projects/${projectId}/extra-items`);
+  type Row = { id: string; kind: string; code?: string; name?: string; quantity: number; unit?: string };
+  let list = (await body<{ extraItems: Row[] }>(await g.get(base), 200)).extraItems;
+  for (const row of list) await body(await g.delete(`${base}/${row.id}`), 200);
+  for (const row of rows) list = (await body<{ extraItems: Row[] }>(await g.post(base, { data: row }), 201)).extraItems;
+  return rows.length === 0 ? [] : list;
+}

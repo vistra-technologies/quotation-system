@@ -168,6 +168,17 @@ async function main() {
         await db.quotation.update({ where: { id: q.id }, data: { lines } });
         return null;
       }
+      case "setQuotationState": {
+        // Test-only (rgr: scoped, keyed by projectId, Stage 41): sets the project's quotation status and/or validUntil
+        // directly, so the ORDERED refusal and the expired (still editable) path can be exercised. Test Org / rgr- orgs only.
+        const { projectId, status, validUntil } = input as { projectId: string; status?: string; validUntil?: string };
+        const q = await db.quotation.findFirstOrThrow({ where: { projectId }, select: { id: true } });
+        await db.quotation.update({
+          where: { id: q.id },
+          data: { ...(status ? { status } : {}), ...(validUntil ? { validUntil: new Date(validUntil) } : {}) },
+        });
+        return null;
+      }
       case "setDesignSubmittedAt": {
         const { projectId } = input as { projectId: string };
         await db.project.update({ where: { id: projectId }, data: { designSubmittedAt: new Date() } });

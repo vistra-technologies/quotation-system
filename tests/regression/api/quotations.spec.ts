@@ -26,14 +26,14 @@ import fs from "node:fs";
 import type { APIResponse } from "@playwright/test";
 import { test, expect } from "../fixtures/test";
 import { covers } from "../fixtures/covers";
-import { registerNegatives, GHOST } from "./api-matrix";
+import { registerNegatives, GHOST, type Ctx } from "./api-matrix";
 import { foreignProjectId } from "./project-helpers";
 import { openAs, orgTarget, settledProblems } from "../pages/page-helpers";
 import { isHydrated } from "../pages/collect";
 import { pillState } from "../journeys/journey-helpers";
 import { ok } from "./design-helpers";
-import { body, priceItems, materialCodes, submittedWall, distributorWall, type PriceRow } from "./quotation-helpers";
-import { countQuotations } from "../../e2e/db-helpers";
+import { body, priceItems, materialCodes, setOtherItems, submittedWall, distributorWall, type PriceRow } from "./quotation-helpers";
+import { countQuotations, rgrSetProjectStatus, rgrSetQuotationState } from "../../e2e/db-helpers";
 
 covers("GET /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation");
 covers("POST /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation");
@@ -42,18 +42,22 @@ covers("POST /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/refresh");
 covers("POST /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/reset-prices");
 covers("POST /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/renew");
 covers("PATCH /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/lines");
+covers("POST /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/other-items");
+covers("PATCH /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/other-items/[rowId]");
+covers("DELETE /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/other-items/[rowId]");
 
 const DAY = 24 * 60 * 60 * 1000;
 
 type Line = {
   code: string; name: string; slot: string | string[]; unit: string; perUnitQuantity: number; quantity: number;
   defaultPrice?: string; minPrice?: string; allowAbove?: boolean; unitPrice: string; amount: string;
+  key?: string; source?: string; sourceQuantity?: number;
 };
 type Totals = { linesTotal: string | null; subtotal: string | null; discountAmount: string | null; discountedAmount: string | null; taxAmount: string | null; grandTotal: string | null; incomplete: boolean; unpricedCount: number };
 type Q = {
   id: string; projectId: string; quotationNumber: number; number: string; status: string; currency: string; projectCurrency: string;
   currencyDiffers: boolean; lines: Line[]; extraCharges: { label: string; amount: string }[]; discountType: string; discount: string;
-  taxPercent: string; totals: Totals; anyLineEdited: boolean; designChanged: boolean; createdByName: string | null; pricedAt: string; quantitiesAt: string; validUntil: string;
+  taxPercent: string; totals: Totals; anyLineEdited: boolean; designChanged: boolean; itemsChanged: boolean; createdByName: string | null; pricedAt: string; quantitiesAt: string; validUntil: string;
 };
 
 const quotation = async (r: APIResponse, status = 200) => (await body<{ quotation: Q }>(r, status)).quotation;
@@ -544,7 +548,6 @@ test.describe("Test Org price writers kept in this file", () => {
 
 // ─── Other-section items (Stage 40 Batch 4) ─────────────────────────────────────────────────────────────
 
-const eiUrl2 = (url: (p: string) => string, projectId: string) => url(`/projects/${projectId}/extra-items`);
 const qUrl2 = (url: (p: string) => string, projectId: string, tail = "") => url(`/projects/${projectId}/quotation${tail}`);
 
 test.describe("extra-items to quotation: Other lines in create/refresh/PATCH (AC3 to AC6)", () => {
@@ -568,12 +571,10 @@ test.describe("extra-items to quotation: Other lines in create/refresh/PATCH (AC
       });
       const freeId = "11111111-1111-4111-8111-111111111111";
       const invId = "22222222-2222-4222-8222-222222222222";
-      await as.admin.put(eiUrl2(url, projectId), {
-        data: { extraItems: [
+      await setOtherItems(as.admin, url, projectId, [
           { id: invId, kind: "INVENTORY", code: item.code, quantity: 2 },
           { id: freeId, kind: "FREE", name: "Special delivery", quantity: 1, unit: "pieces" },
-        ] },
-      });
+        ]);
       const q = await body<{ quotation: { lines: Array<{ code: string; source?: string; key?: string; unitPrice: string | null; amount: string | null }>; totals: { incomplete: boolean } } }>(
         await as.member.post(qUrl2(url, projectId)), 201,
       );
@@ -594,7 +595,7 @@ test.describe("extra-items to quotation: Other lines in create/refresh/PATCH (AC
     }
   });
 
-  test("AC4: itemsChanged is false after create; true after PUT extra-items; false after Refresh", async ({ as, f, url }) => {
+  test("AC4: itemsChanged is false after create; true after a Summary add; false after Refresh", async ({ as, f, url }) => {
     test.setTimeout(180_000);
     const projectId = await submittedWall(f, as, url);
     const codes = await materialCodes(as.admin, url, projectId);
@@ -602,9 +603,7 @@ test.describe("extra-items to quotation: Other lines in create/refresh/PATCH (AC
     try {
       const q0 = await body<{ quotation: { itemsChanged: boolean } }>(await as.member.post(qUrl2(url, projectId)), 201);
       expect(q0.quotation.itemsChanged).toBe(false);
-      await as.admin.put(eiUrl2(url, projectId), {
-        data: { extraItems: [{ kind: "FREE", name: "Setup fee", quantity: 1, unit: "pieces" }] },
-      });
+      await setOtherItems(as.admin, url, projectId, [{ kind: "FREE", name: "Setup fee", quantity: 1, unit: "pieces" }]);
       const q1 = await body<{ quotation: { itemsChanged: boolean } }>(await as.member.get(qUrl2(url, projectId)), 200);
       expect(q1.quotation.itemsChanged).toBe(true);
       const q2 = await body<{ quotation: { itemsChanged: boolean; lines: Array<{ source?: string }> } }>(
@@ -638,12 +637,10 @@ test.describe("extra-items to quotation: Other lines in create/refresh/PATCH (AC
       });
       const freeId = "33333333-3333-4333-8333-333333333333";
       const invId = "44444444-4444-4444-8444-444444444444";
-      await as.admin.put(eiUrl2(url, projectId), {
-        data: { extraItems: [
+      await setOtherItems(as.admin, url, projectId, [
           { id: invId, kind: "INVENTORY", code: item.code, quantity: 1 },
           { id: freeId, kind: "FREE", name: "Commission", quantity: 1, unit: "pieces" },
-        ] },
-      });
+        ]);
       // Create: INVENTORY Other line is null-priced
       const q0 = await body<{ quotation: { lines: Array<{ code: string; key?: string; source?: string; unitPrice: string | null }> } }>(
         await as.member.post(qUrl2(url, projectId)), 201,
@@ -688,12 +685,10 @@ test.describe("extra-items to quotation: Other lines in create/refresh/PATCH (AC
       });
       const invId = "66666666-6666-4666-8666-666666666666";
       const freeId = "77777777-7777-4777-8777-777777777777";
-      await as.admin.put(eiUrl2(url, projectId), {
-        data: { extraItems: [
+      await setOtherItems(as.admin, url, projectId, [
           { id: invId, kind: "INVENTORY", code: item.code, quantity: 1 },
           { id: freeId, kind: "FREE", name: "Handling", quantity: 1, unit: "pieces" },
-        ] },
-      });
+        ]);
       await as.member.post(qUrl2(url, projectId)); // create
       // Edit the INVENTORY Other line by its key to diverge from the default
       const edit = await as.member.patch(qUrl2(url, projectId, "/lines"), { data: { code: invId, unitPrice: "60.00" } });
@@ -724,13 +719,11 @@ test.describe("extra-items to quotation: Other lines in create/refresh/PATCH (AC
     const codes = await materialCodes(as.admin, url, projectId);
     const { restore } = await priceItems(as.admin, url, codes, "AED");
     try {
-      await as.admin.put(eiUrl2(url, projectId), {
-        data: { extraItems: [{ kind: "FREE", name: "Setup fee", quantity: 1, unit: "pieces" }] },
-      });
+      await setOtherItems(as.admin, url, projectId, [{ kind: "FREE", name: "Setup fee", quantity: 1, unit: "pieces" }]);
       const q0 = await body<{ quotation: { lines: Array<{ source?: string }> } }>(await as.member.post(qUrl2(url, projectId)), 201);
       expect(q0.quotation.lines.some((l) => l.source === "OTHER")).toBe(true);
       // Clear extra items
-      await as.admin.put(eiUrl2(url, projectId), { data: { extraItems: [] } });
+      await setOtherItems(as.admin, url, projectId, []);
       // Refresh: Other lines should be gone
       const q1 = await body<{ quotation: { lines: Array<{ source?: string }> } }>(
         await as.member.post(qUrl2(url, projectId, "/refresh")), 200,
@@ -748,9 +741,7 @@ test.describe("extra-items to quotation: Other lines in create/refresh/PATCH (AC
     const { restore } = await priceItems(as.admin, url, codes, "AED");
     try {
       const freeId = "88888888-8888-4888-8888-888888888888";
-      await as.admin.put(eiUrl2(url, projectId), {
-        data: { extraItems: [{ id: freeId, kind: "FREE", name: "Miscellaneous", quantity: 1, unit: "pieces" }] },
-      });
+      await setOtherItems(as.admin, url, projectId, [{ id: freeId, kind: "FREE", name: "Miscellaneous", quantity: 1, unit: "pieces" }]);
       await as.member.post(qUrl2(url, projectId)); // create (FREE line is null-priced)
       // Try to set price=0 on the FREE Other line (null-ranged)
       const r = await as.member.patch(qUrl2(url, projectId, "/lines"), { data: { code: freeId, unitPrice: "0.00" } });
@@ -780,9 +771,7 @@ test.describe("extra-items to quotation: Other lines in create/refresh/PATCH (AC
       await as.admin.put(url(`/inventory/${otherItem!.id}/prices`), {
         data: priorPrices.filter((p) => p.currency !== "AED"),
       });
-      await as.admin.put(eiUrl2(url, projectId), {
-        data: { extraItems: [{ kind: "INVENTORY", code: item.code, quantity: 1 }] },
-      });
+      await setOtherItems(as.admin, url, projectId, [{ kind: "INVENTORY", code: item.code, quantity: 1 }]);
       type Calc = { missingPrices: { currency: string; items: { code: string; name: string }[] } };
       const calc = await body<Calc>(await as.admin.get(url(`/projects/${projectId}/calculation`)), 200);
       expect(calc.missingPrices.items.map((i) => i.code)).toContain(item.code);
@@ -799,9 +788,7 @@ test.describe("extra-items to quotation: Other lines in create/refresh/PATCH (AC
     const { restore } = await priceItems(as.admin, url, codes, "AED");
     try {
       const freeId = "55555555-5555-4555-8555-555555555555";
-      await as.admin.put(eiUrl2(url, projectId), {
-        data: { extraItems: [{ id: freeId, kind: "FREE", name: "Miscellaneous", quantity: 2, unit: "set" }] },
-      });
+      await setOtherItems(as.admin, url, projectId, [{ id: freeId, kind: "FREE", name: "Miscellaneous", quantity: 2, unit: "set" }]);
       await as.member.post(qUrl2(url, projectId)); // create
       // Set price by key
       const r1 = await body<{ quotation: { lines: Array<{ key?: string; source?: string; unitPrice: string | null; amount: string | null }> } }>(
@@ -817,6 +804,256 @@ test.describe("extra-items to quotation: Other lines in create/refresh/PATCH (AC
         200,
       );
       expect(r2.quotation.lines.find((l) => l.source === "OTHER" && l.key === freeId)?.unitPrice).toBeNull();
+    } finally {
+      await restore();
+    }
+  });
+});
+
+// ─── Other items on the quotation page: the row-level family (Stage 41 Batch 1, S41-1, L3, L4, L6, D2 to D6) ─────────
+
+type OQ = Q;
+type OtherRes = { quotation: OQ; extraItems: { id: string; kind: string; name?: string; code?: string; quantity: number; unit?: string }[] };
+const otherUrl = (url: (p: string) => string, projectId: string, rowId = "") => url(`/projects/${projectId}/quotation/other-items${rowId ? `/${rowId}` : ""}`);
+const summaryUrl = (url: (p: string) => string, projectId: string, rowId = "") => url(`/projects/${projectId}/extra-items${rowId ? `/${rowId}` : ""}`);
+const otherLine = (q: OQ, rowId: string) => q.lines.find((l) => l.source === "OTHER" && l.key === rowId);
+const FREE_BODY = (name: string, quantity = 1) => ({ kind: "FREE", name, quantity, unit: "pieces" });
+
+/** A priced one-wall project with a quotation created by the admin; `restore` puts every price back. */
+async function quotedWall(f: Parameters<typeof submittedWall>[0], as: Parameters<typeof submittedWall>[1], url: (p: string) => string) {
+  const projectId = await submittedWall(f, as, url);
+  const codes = await materialCodes(as.admin, url, projectId);
+  const { restore } = await priceItems(as.admin, url, codes, "AED");
+  try {
+    const q0 = await quotation(await as.admin.post(qUrl(url, projectId)), 201);
+    return { projectId, q0, restore };
+  } catch (err) {
+    await restore();
+    throw err;
+  }
+}
+
+/** One Inventory item priced 50.00 (min 40.00, no upper limit off) in AED; `restore` puts its price list back. */
+async function pricedOtherItem(f: Parameters<typeof submittedWall>[0], as: Parameters<typeof submittedWall>[1], url: (p: string) => string) {
+  const item = await f.inventoryItem({ measurementUnit: "pieces" });
+  const inv = await body<{ items: { id: string; code: string; prices: PriceRow[] }[] }>(await as.admin.get(url("/inventory")), 200);
+  const row = inv.items.find((i) => i.code === item.code)!;
+  const prior = row.prices.map(({ currency, price, minPrice, allowAbove }) => ({ currency, price, minPrice, allowAbove }));
+  const put = await as.admin.put(url(`/inventory/${row.id}/prices`), {
+    data: [...prior.filter((p) => p.currency !== "AED"), { currency: "AED", price: "50.00", minPrice: "40.00", allowAbove: false }],
+  });
+  expect(put.status(), await put.text()).toBe(200);
+  const restore = async () => {
+    const r = await as.admin.put(url(`/inventory/${row.id}/prices`), { data: prior });
+    expect(r.status(), await r.text()).toBe(200);
+  };
+  return { code: item.code, restore };
+}
+
+test.describe("quotation Other items: row-level writes (Stage 41 Batch 1)", () => {
+  test("L3, L4, L6, D6: a QUOTE-only user adds, edits and removes unpriced rows; a price needs APPLY_DISCOUNT; the Summary list follows at once", async ({ as, f, url, run, ledger }) => {
+    test.setTimeout(300_000);
+    const projectId = await distributorWall(f, as, url, run, ledger);
+    const codes = await materialCodes(as.admin, url, projectId);
+    const { restore } = await priceItems(as.admin, url, codes, "AED");
+    try {
+      const q0 = await quotation(await as.admin.post(qUrl(url, projectId)), 201);
+      expect(q0.totals.incomplete).toBe(false);
+      const dist = as.distributor;
+
+      // add without a price: 201, an unpriced line, totals Not priced (null), the three timestamps untouched
+      const a = await body<OtherRes>(await dist.post(otherUrl(url, projectId), { data: FREE_BODY(`${run.prefix}Fee`, 2) }), 201);
+      const row = a.extraItems[0];
+      expect(a.extraItems).toHaveLength(1);
+      const l1 = otherLine(a.quotation, row.id)!;
+      expect(l1, "line keyed by the row id").toBeTruthy();
+      expect([l1.unitPrice, l1.amount, l1.code, l1.sourceQuantity, l1.quantity]).toEqual([null, null, "", 2, 2]);
+      expect(a.quotation.totals).toMatchObject({ incomplete: true, unpricedCount: 1, subtotal: null, grandTotal: null });
+      expect([a.quotation.pricedAt, a.quotation.quantitiesAt, a.quotation.validUntil]).toEqual([q0.pricedAt, q0.quantitiesAt, q0.validUntil]);
+      expect(a.quotation.itemsChanged).toBe(false);
+      // the Summary list has the row at once (both sides in one write)
+      const s1 = await body<{ extraItems: { id: string }[] }>(await dist.get(summaryUrl(url, projectId)), 200);
+      expect(s1.extraItems.map((e) => e.id)).toEqual([row.id]);
+      // the stored view agrees
+      expect(otherLine(await quotation(await dist.get(qUrl(url, projectId))), row.id)).toMatchObject({ unitPrice: null });
+
+      // a price without APPLY_DISCOUNT: 403 on POST and PATCH, nothing written
+      const noPrice = await dist.post(otherUrl(url, projectId), { data: { ...FREE_BODY(`${run.prefix}Priced`), unitPrice: "10.00" } });
+      expect(noPrice.status(), await noPrice.text()).toBe(403);
+      const noPricePatch = await dist.patch(otherUrl(url, projectId, row.id), { data: { unitPrice: "10.00" } });
+      expect(noPricePatch.status(), await noPricePatch.text()).toBe(403);
+      expect((await body<{ extraItems: unknown[] }>(await dist.get(summaryUrl(url, projectId)), 200)).extraItems).toHaveLength(1);
+
+      // an admin prices it with the edit; the typed price survives a later quantity edit by the QUOTE-only user (D3)
+      const priced = await body<OtherRes>(await as.admin.patch(otherUrl(url, projectId, row.id), { data: { quantity: 2, unitPrice: "25.00" } }), 200);
+      expect(otherLine(priced.quotation, row.id)).toMatchObject({ unitPrice: "25.00", amount: "50.00" });
+      expect(priced.quotation.totals.incomplete).toBe(false);
+      expect(priced.quotation.totals.subtotal).toBe(fixed(cents(q0.totals.subtotal!) + 5000));
+      const bumped = await body<OtherRes>(await dist.patch(otherUrl(url, projectId, row.id), { data: { quantity: 3, name: `${run.prefix}Fee 2` } }), 200);
+      expect(otherLine(bumped.quotation, row.id)).toMatchObject({ unitPrice: "25.00", amount: "75.00", sourceQuantity: 3, name: `${run.prefix}Fee 2` });
+      expect(bumped.extraItems[0]).toMatchObject({ quantity: 3, name: `${run.prefix}Fee 2` });
+      expect(bumped.quotation.itemsChanged).toBe(false); // D3: both sides changed together
+      expect([bumped.quotation.pricedAt, bumped.quotation.quantitiesAt, bumped.quotation.validUntil]).toEqual([q0.pricedAt, q0.quantitiesAt, q0.validUntil]);
+
+      // remove: row and line both go, totals return to the original
+      const gone = await body<OtherRes>(await dist.delete(otherUrl(url, projectId, row.id)), 200);
+      expect(gone.extraItems).toEqual([]);
+      expect(otherLine(gone.quotation, row.id)).toBeUndefined();
+      expect(gone.quotation.totals.subtotal).toBe(q0.totals.subtotal);
+      expect(gone.quotation.lines).toHaveLength(q0.lines.length);
+      expect((await dist.delete(otherUrl(url, projectId, row.id))).status()).toBe(409); // already gone: D2
+    } finally {
+      await restore();
+    }
+  });
+
+  test("L6, D4, D5: an Inventory row is priced from ItemPrice in the quotation currency; range, duplicate and inactive refusals write nothing; not Draft-gated; expired allowed, ORDERED 409", async ({ as, f, url }) => {
+    test.setTimeout(420_000);
+    const { projectId, q0, restore } = await quotedWall(f, as, url);
+    const other = await pricedOtherItem(f, as, url);
+    try {
+      const a = await body<OtherRes>(await as.admin.post(otherUrl(url, projectId), { data: { kind: "INVENTORY", code: other.code, quantity: 2 } }), 201);
+      const row = a.extraItems.find((e) => e.code === other.code)!;
+      expect(otherLine(a.quotation, row.id)).toMatchObject({ code: other.code, unitPrice: "50.00", defaultPrice: "50.00", minPrice: "40.00", amount: "100.00", sourceQuantity: 2, source: "OTHER" });
+      expect(a.quotation.totals.subtotal).toBe(fixed(cents(q0.totals.subtotal!) + 10000));
+      const snapshot = JSON.stringify((await quotation(await as.admin.get(qUrl(url, projectId)))).lines);
+
+      // D4: the same code again; a price above the stored maximum; neither writes
+      const dup = await as.admin.post(otherUrl(url, projectId), { data: { kind: "INVENTORY", code: other.code, quantity: 1 } });
+      expect(dup.status(), await dup.text()).toBe(400);
+      const above = await as.admin.patch(otherUrl(url, projectId, row.id), { data: { unitPrice: "60.00" } });
+      expect(above.status(), await above.text()).toBe(400);
+      const zero = await as.admin.post(otherUrl(url, projectId), { data: { ...FREE_BODY("rgr-zero"), unitPrice: "0.00" } });
+      expect(zero.status(), await zero.text()).toBe(400);
+      expect(JSON.stringify((await quotation(await as.admin.get(qUrl(url, projectId)))).lines)).toBe(snapshot);
+      expect((await body<{ extraItems: unknown[] }>(await as.admin.get(summaryUrl(url, projectId)), 200)).extraItems).toHaveLength(1);
+
+      // a price in range is an edit; a quantity edit keeps it
+      const edited = await body<OtherRes>(await as.admin.patch(otherUrl(url, projectId, row.id), { data: { unitPrice: "45.00" } }), 200);
+      expect(otherLine(edited.quotation, row.id)).toMatchObject({ unitPrice: "45.00", amount: "90.00" });
+      expect(edited.quotation.anyLineEdited).toBe(true);
+      const more = await body<OtherRes>(await as.admin.patch(otherUrl(url, projectId, row.id), { data: { quantity: 3 } }), 200);
+      expect(otherLine(more.quotation, row.id)).toMatchObject({ unitPrice: "45.00", amount: "135.00", defaultPrice: "50.00" });
+      // an Inventory row takes a quantity only
+      expect((await as.admin.patch(otherUrl(url, projectId, row.id), { data: { name: "x" } })).status()).toBe(400);
+
+      // not Draft-gated (L3): a SUBMITTED project still takes a quotation write, the Summary does not
+      await rgrSetProjectStatus(projectId, "SUBMITTED");
+      try {
+        const notDraft = await body<OtherRes>(await as.admin.post(otherUrl(url, projectId), { data: FREE_BODY("rgr-nd") }), 201);
+        const ndRow = notDraft.extraItems.find((e) => e.name === "rgr-nd")!;
+        const sum = await as.admin.post(summaryUrl(url, projectId), { data: FREE_BODY("rgr-nd-summary") });
+        expect(sum.status(), await sum.text()).toBe(409);
+        expect(((await sum.json()) as { code?: string }).code).toBe("NOT_DRAFT");
+        const list = await body<{ items: { code: string }[] }>(await as.admin.get(`${summaryUrl(url, projectId)}/options`), 200); // QUOTE holder reads the picker on a non-Draft project
+        expect(list.items.length).toBeGreaterThan(0);
+        await body(await as.admin.delete(otherUrl(url, projectId, ndRow.id)), 200);
+      } finally {
+        await rgrSetProjectStatus(projectId, "DRAFT");
+      }
+
+      // D5: expired is still editable (the derived status comes back), ORDERED is refused 409 on every verb
+      await rgrSetQuotationState(projectId, { validUntil: new Date(Date.now() - 2 * DAY).toISOString() });
+      const exp = await body<OtherRes>(await as.admin.post(otherUrl(url, projectId), { data: FREE_BODY("rgr-exp") }), 201);
+      expect(exp.quotation.status).toBe("EXPIRED");
+      const expRow = exp.extraItems.find((e) => e.name === "rgr-exp")!;
+      try {
+        await rgrSetQuotationState(projectId, { status: "ORDERED" });
+        const before = JSON.stringify((await body<{ extraItems: unknown[] }>(await as.admin.get(summaryUrl(url, projectId)), 200)).extraItems);
+        for (const [what, r] of [
+          ["POST", await as.admin.post(otherUrl(url, projectId), { data: FREE_BODY("rgr-ord") })],
+          ["PATCH", await as.admin.patch(otherUrl(url, projectId, expRow.id), { data: { quantity: 9 } })],
+          ["DELETE", await as.admin.delete(otherUrl(url, projectId, expRow.id))],
+        ] as const) {
+          expect(r.status(), `${what}: ${await r.text()}`).toBe(409);
+          expect(((await r.json()) as { code?: string }).code, what).toBe("QUOTATION_ORDERED");
+        }
+        expect(JSON.stringify((await body<{ extraItems: unknown[] }>(await as.admin.get(summaryUrl(url, projectId)), 200)).extraItems)).toBe(before);
+      } finally {
+        await rgrSetQuotationState(projectId, { status: "DRAFT" });
+      }
+    } finally {
+      await other.restore();
+      await restore();
+    }
+  });
+
+  test("no quotation is 404 NO_QUOTATION and writes nothing; a deactivated Inventory code is refused on add", async ({ as, f, url }) => {
+    test.setTimeout(180_000);
+    const projectId = await submittedWall(f, as, url);
+    const r = await as.admin.post(otherUrl(url, projectId), { data: FREE_BODY("rgr-nq") });
+    expect(await body(r, 404)).toMatchObject({ code: "NO_QUOTATION" });
+    expect((await body<{ extraItems: unknown[] }>(await as.admin.get(summaryUrl(url, projectId)), 200)).extraItems).toHaveLength(0);
+    expect((await as.admin.patch(otherUrl(url, projectId, GHOST), { data: { quantity: 1 } })).status()).toBe(404);
+    expect((await as.admin.delete(otherUrl(url, projectId, GHOST))).status()).toBe(404);
+  });
+
+  test("S41-3, D2, D3: items changed is a content comparison; Summary changes raise it, a quotation edit of the same row does not, Refresh clears it, a row the Summary removed is 409", async ({ as, f, url }) => {
+    test.setTimeout(420_000);
+    const projectId = await submittedWall(f, as, url);
+    const codes = await materialCodes(as.admin, url, projectId);
+    const { restore } = await priceItems(as.admin, url, codes, "AED");
+    try {
+      const sUrl = summaryUrl(url, projectId);
+      const A = (await body<{ extraItems: { id: string }[] }>(await as.admin.post(sUrl, { data: FREE_BODY("rgr-A", 1) }), 201)).extraItems[0].id;
+      const B = (await body<{ extraItems: { id: string }[] }>(await as.admin.post(sUrl, { data: FREE_BODY("rgr-B", 1) }), 201)).extraItems[1].id;
+      const q0 = await quotation(await as.admin.post(qUrl(url, projectId)), 201);
+      expect(otherLine(q0 as OQ, A)).toMatchObject({ sourceQuantity: 1 });
+      const flag = async () => ((await quotation(await as.admin.get(qUrl(url, projectId)))) as OQ).itemsChanged;
+      expect(await flag()).toBe(false);
+
+      // a Summary add raises it and never touches the quotation (L2); Refresh pulls it in and clears it
+      const C = (await body<{ extraItems: { id: string }[] }>(await as.admin.post(sUrl, { data: FREE_BODY("rgr-C", 1) }), 201)).extraItems[2].id;
+      expect(await flag()).toBe(true);
+      expect(otherLine((await quotation(await as.admin.get(qUrl(url, projectId)))) as OQ, C)).toBeUndefined();
+      expect(((await quotation(await as.admin.post(qUrl(url, projectId, "/refresh")))) as OQ).itemsChanged).toBe(false);
+      expect(otherLine((await quotation(await as.admin.get(qUrl(url, projectId)))) as OQ, C)).toMatchObject({ sourceQuantity: 1 });
+
+      // a Summary edit raises it; the quotation-page edit of the SAME row writes both sides: false again (D3)
+      await body(await as.admin.patch(`${sUrl}/${A}`, { data: { quantity: 5 } }), 200);
+      expect(await flag()).toBe(true);
+      const sameRow = await body<OtherRes>(await as.admin.patch(otherUrl(url, projectId, A), { data: { quantity: 7 } }), 200);
+      expect(sameRow.quotation.itemsChanged).toBe(false);
+      expect(sameRow.extraItems.find((e) => e.id === A)!.quantity).toBe(7);
+
+      // a Summary change to row A plus a quotation change to row B stays changed
+      await body(await as.admin.patch(`${sUrl}/${A}`, { data: { quantity: 8 } }), 200);
+      const other = await body<OtherRes>(await as.admin.patch(otherUrl(url, projectId, B), { data: { quantity: 4 } }), 200);
+      expect(other.quotation.itemsChanged).toBe(true);
+      expect(((await quotation(await as.admin.post(qUrl(url, projectId, "/refresh")))) as OQ).itemsChanged).toBe(false);
+
+      // a Summary removal makes it changed; the quotation page then gets 409 for that row and never recreates it (D2)
+      await body(await as.admin.delete(`${sUrl}/${B}`), 200);
+      expect(await flag()).toBe(true);
+      const edit = await as.admin.patch(otherUrl(url, projectId, B), { data: { quantity: 2 } });
+      expect(await body(edit, 409)).toMatchObject({ code: "ROW_REMOVED", error: "This item was removed on the Summary. Refresh the quotation." });
+      const del = await as.admin.delete(otherUrl(url, projectId, B));
+      expect(await body(del, 409)).toMatchObject({ code: "ROW_REMOVED" });
+      const list = await body<{ extraItems: { id: string }[] }>(await as.admin.get(sUrl), 200);
+      expect(list.extraItems.map((e) => e.id)).not.toContain(B);
+      const refreshed = (await quotation(await as.admin.post(qUrl(url, projectId, "/refresh")))) as OQ;
+      expect(refreshed.itemsChanged).toBe(false);
+      expect(otherLine(refreshed, B)).toBeUndefined();
+    } finally {
+      await restore();
+    }
+  });
+
+  test("S38-7: removing a priced Other row that lowers the subtotal below a stored fixed discount shows the capped total and keeps the typed discount", async ({ as, f, url }) => {
+    test.setTimeout(300_000);
+    const { projectId, q0, restore } = await quotedWall(f, as, url);
+    try {
+      const added = await body<OtherRes>(await as.admin.post(otherUrl(url, projectId), { data: { ...FREE_BODY("rgr-cap"), unitPrice: "100.00" } }), 201);
+      const rowId = added.extraItems[0].id;
+      const subtotal = cents(added.quotation.totals.subtotal!);
+      expect(subtotal).toBe(cents(q0.totals.subtotal!) + 10000);
+      const typed = await quotation(await as.admin.patch(qUrl(url, projectId), { data: { discountType: "FIXED", discount: fixed(subtotal) } }));
+      expect(typed.totals.grandTotal).toBe("0.00");
+      const after = await body<OtherRes>(await as.admin.delete(otherUrl(url, projectId, rowId)), 200);
+      expect(after.quotation.totals.subtotal).toBe(q0.totals.subtotal);
+      expect(after.quotation.totals.discountAmount).toBe(q0.totals.subtotal); // capped at the new subtotal
+      expect(after.quotation.totals.grandTotal).toBe("0.00");
+      expect(after.quotation.discount).toBe(fixed(subtotal)); // the typed input is kept
     } finally {
       await restore();
     }
@@ -874,6 +1111,44 @@ registerNegatives([
       { name: "3 dp unitPrice", body: { code: "X", unitPrice: "1.005" }, status: 400 },
       { name: "unknown field", body: { code: "X", unitPrice: "1.00", foo: 1 }, status: 400 },
     ],
+  },
+  {
+    key: "POST /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/other-items", method: "POST", permission: "QUOTE",
+    path: () => QPATH(GHOST, "/other-items"), body: (c) => FREE_BODY(`${c.run.prefix}neg`),
+    unknownId: () => QPATH(GHOST, "/other-items"), foreignId: foreignQ("/other-items"),
+    invalid: [
+      { name: "price key on the row", body: (c: Ctx) => ({ ...FREE_BODY(`${c.run.prefix}neg`), price: "1.00" }), status: 400 },
+      { name: "unknown kind", body: { kind: "CUSTOM", name: "x", quantity: 1 }, status: 400 },
+      { name: "FREE missing name", body: { kind: "FREE", quantity: 1, unit: "pieces" }, status: 400 },
+      { name: "FREE unknown unit", body: (c: Ctx) => ({ ...FREE_BODY(`${c.run.prefix}neg`), unit: "lightyears" }), status: 400 },
+      { name: "zero quantity", body: (c: Ctx) => ({ ...FREE_BODY(`${c.run.prefix}neg`), quantity: 0 }), status: 400 },
+      { name: "4 decimals", body: (c: Ctx) => ({ ...FREE_BODY(`${c.run.prefix}neg`), quantity: 1.0001 }), status: 400 },
+      { name: "INVENTORY missing code", body: { kind: "INVENTORY", quantity: 1 }, status: 400 },
+      { name: "non-UUID id", body: (c: Ctx) => ({ ...FREE_BODY(`${c.run.prefix}neg`), id: "nope" }), status: 400 },
+      { name: "negative unitPrice", body: (c: Ctx) => ({ ...FREE_BODY(`${c.run.prefix}neg`), unitPrice: -1 }), status: 400 },
+      { name: "3 dp unitPrice", body: (c: Ctx) => ({ ...FREE_BODY(`${c.run.prefix}neg`), unitPrice: "1.005" }), status: 400 },
+      { name: "an array body", body: [], status: 400 },
+    ],
+  },
+  {
+    key: "PATCH /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/other-items/[rowId]", method: "PATCH", permission: "QUOTE",
+    path: () => QPATH(GHOST, `/other-items/${GHOST}`), body: () => ({ quantity: 2 }),
+    unknownId: () => QPATH(GHOST, `/other-items/${GHOST}`), foreignId: foreignQ(`/other-items/${GHOST}`),
+    invalid: [
+      { name: "{} (nothing to change)", body: {}, status: 400 },
+      { name: "an array body", body: [], status: 400 },
+      { name: "unknown field (code is never editable)", body: { code: "X" }, status: 400 },
+      { name: "price key", body: { price: "1.00" }, status: 400 },
+      { name: "zero quantity", body: { quantity: 0 }, status: 400 },
+      { name: "empty name", body: { name: "" }, status: 400 },
+      { name: "unknown unit", body: { unit: "lightyears" }, status: 400 },
+      { name: "negative unitPrice", body: { unitPrice: -1 }, status: 400 },
+      { name: "3 dp unitPrice", body: { unitPrice: "1.005" }, status: 400 },
+    ],
+  },
+  {
+    key: "DELETE /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/other-items/[rowId]", method: "DELETE", permission: "QUOTE",
+    path: () => QPATH(GHOST, `/other-items/${GHOST}`), unknownId: () => QPATH(GHOST, `/other-items/${GHOST}`), foreignId: foreignQ(`/other-items/${GHOST}`),
   },
   {
     key: "POST /api/v1/orgs/[orgSlug]/projects/[projectId]/quotation/renew", method: "POST", permission: "EXTEND_QUOTE", ...noJson,

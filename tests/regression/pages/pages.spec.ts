@@ -2659,10 +2659,10 @@ test.describe("Stage 40 B5: Summary Other section", () => {
       await page.getByRole("option", { name: /^m \(Metre\)/ }).click();
       await expect(add).toBeEnabled();
       const [put1] = await Promise.all([
-        page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/extra-items")),
+        page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/extra-items")),
         add.click(),
       ]);
-      expect(put1.status(), await put1.text()).toBe(200);
+      expect(put1.status(), await put1.text()).toBe(201);
       const section = page.locator('[data-testid="other-section"]').filter({ visible: true });
       await expect(section).toBeVisible();
       await expect(section.getByTestId("other-row")).toHaveCount(1);
@@ -2681,10 +2681,10 @@ test.describe("Stage 40 B5: Summary Other section", () => {
       await picker.locator(`[data-testid="other-picker-option"][data-code="${item.code}"]`).click();
       await picker.getByTestId("other-picker-qty").fill("4");
       const [put2] = await Promise.all([
-        page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/extra-items")),
+        page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/extra-items")),
         picker.getByTestId("other-picker-add").click(),
       ]);
-      expect(put2.status(), await put2.text()).toBe(200);
+      expect(put2.status(), await put2.text()).toBe(201);
       await expect(section.getByTestId("other-row")).toHaveCount(2);
       await expect(section.getByTestId("other-row").nth(1)).toContainText(item.code);
       expect((await section.textContent()) ?? "").not.toMatch(/price|INR|AED|USD/i);
@@ -2695,11 +2695,11 @@ test.describe("Stage 40 B5: Summary Other section", () => {
         const confirm = page.getByRole("dialog", { name: "Delete item?" });
         await expect(confirm).toBeVisible();
         const [del] = await Promise.all([
-          page.waitForResponse((r) => r.request().method() === "PUT" && r.url().endsWith("/extra-items")),
+          page.waitForResponse((r) => r.request().method() === "DELETE" && /\/extra-items\/[^/]+$/.test(r.url())),
           confirm.getByRole("button", { name: "Delete", exact: true }).click(),
         ]);
         expect(del.status(), await del.text()).toBe(200);
-        // wait for the refreshed list before the next delete: a stale list would re-send the deleted row (review-8 #2)
+        // wait for the refreshed list before the next delete (controls stay locked until the refresh lands, review-8 #2)
         if (i === 0) await expect(section.getByTestId("other-row")).toHaveCount(1);
       }
       await expect(section.getByText("No other items")).toBeVisible();
@@ -2711,7 +2711,7 @@ test.describe("Stage 40 B5: Summary Other section", () => {
     // read-only viewer: a project that is not Draft shows no entry point at all (S40-D5)
     const w2 = await readyWall(f, as.admin, url);
     expect((await as.admin.post(url(`/projects/${w2.projectId}/submit-design`))).status()).toBe(200);
-    await ok(await as.admin.put(url(`/projects/${w2.projectId}/extra-items`), { data: { extraItems: [{ kind: "FREE", name: `${run.prefix}Held`, quantity: 1, unit: "pieces" }] } }));
+    expect((await as.admin.post(url(`/projects/${w2.projectId}/extra-items`), { data: { kind: "FREE", name: `${run.prefix}Held`, quantity: 1, unit: "pieces" } })).status()).toBe(201);
     try {
       await rgrSetProjectStatus(w2.projectId, "SUBMITTED");
       await withPage({ browser, run }, "admin", undefined, async (o) => {
@@ -2744,8 +2744,8 @@ test.describe("Stage 40 B5: Summary items-changed notice", () => {
     const created = await as.admin.post(T(c, `/projects/${projectId}/quotation`));
     expect(created.status(), await created.text()).toBe(201);
     const number = (JSON.parse(await created.text()) as { quotation: { number: string } }).quotation.number;
-    const put = await as.admin.put(T(c, `/projects/${projectId}/extra-items`), { data: { extraItems: [{ kind: "FREE", name: `${run.prefix}Late`, quantity: 1, unit: "pieces" }] } });
-    expect(put.status(), await put.text()).toBe(200);
+    const put = await as.admin.post(T(c, `/projects/${projectId}/extra-items`), { data: { kind: "FREE", name: `${run.prefix}Late`, quantity: 1, unit: "pieces" } });
+    expect(put.status(), await put.text()).toBe(201);
 
     await withPage({ browser, run }, "admin", undefined, async (o) => {
       await o.page.goto(orgTarget(run, `/projects/${projectId}/summary`));

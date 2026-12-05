@@ -227,6 +227,10 @@ export async function countQuotations(projectId: string): Promise<number> {
 export async function rgrSetQuotationLineUnitPrice(projectId: string, unitPrice: string): Promise<void> {
   runDbOp("rgr:setQuotationLineUnitPrice", { projectId, unitPrice });
 }
+/** Sets a project's quotation status and/or validUntil (ISO) directly; Test Org / rgr- orgs only (Stage 41). */
+export async function rgrSetQuotationState(projectId: string, state: { status?: "DRAFT" | "ORDERED"; validUntil?: string }): Promise<void> {
+  runDbOp("rgr:setQuotationState", { projectId, ...state });
+}
 export async function rgrSetDesignSubmittedAt(projectId: string): Promise<void> {
   runDbOp("rgr:setDesignSubmittedAt", { projectId });
 }

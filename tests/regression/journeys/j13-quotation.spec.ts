@@ -11,6 +11,7 @@
 import fs from "node:fs";
 import { test, expect } from "../fixtures/test";
 import { createLedgered, expectSubmitted, oneCellDesign, tag } from "../api/project-helpers";
+import { setOtherItems } from "../api/quotation-helpers";
 import { orgTarget, settledProblems } from "../pages/page-helpers";
 import { isHydrated } from "../pages/collect";
 import { glassCfg, readCalc } from "../engine/materials";
@@ -130,12 +131,10 @@ test("J13b: Other items -> Create (unpriced lines) -> price the custom line -> i
 
   const inv = await f.inventoryItem({ measurementUnit: "pieces" }); // no AED price: an unpriced Inventory Other line
   const extra = T(c, `/projects/${projectId}/extra-items`);
-  const put = await as.admin.put(extra, { data: { extraItems: [
+  const rows = await setOtherItems(as.admin, (p) => T(c, p), projectId!, [
     { kind: "INVENTORY", code: inv.code, quantity: 4 },
     { kind: "FREE", name: `${run.prefix}Sticker`, quantity: 38.5, unit: "metres" },
-  ] } });
-  expect(put.status(), await put.text()).toBe(200);
-  const rows = (JSON.parse(await put.text()) as { extraItems: { id: string; kind: string }[] }).extraItems;
+  ]);
   const freeId = rows.find((r) => r.kind === "FREE")!.id;
   const invRowId = rows.find((r) => r.kind === "INVENTORY")!.id;
 
@@ -182,8 +181,8 @@ test("J13b: Other items -> Create (unpriced lines) -> price the custom line -> i
     expect(invPrice.status(), await invPrice.text()).toBe(200);
 
     // a Summary edit raises the items-changed banner; Refresh (banner) clears it and keeps the typed custom price
-    const more = await as.admin.put(extra, { data: { extraItems: [...rows.map((r) => (r.kind === "FREE" ? { id: r.id, kind: "FREE", name: `${run.prefix}Sticker`, quantity: 38.5, unit: "metres" } : { id: r.id, kind: "INVENTORY", code: inv.code, quantity: 4 })), { kind: "FREE", name: `${run.prefix}Extra`, quantity: 1, unit: "pieces" }] } });
-    expect(more.status(), await more.text()).toBe(200);
+    const more = await as.admin.post(extra, { data: { kind: "FREE", name: `${run.prefix}Extra`, quantity: 1, unit: "pieces" } });
+    expect(more.status(), await more.text()).toBe(201);
     await page.goto(orgTarget(run, `/projects/${projectId}/quotation`));
     const banner = page.getByTestId("quotation-banner-items").filter({ visible: true });
     await expect(banner).toBeVisible();
