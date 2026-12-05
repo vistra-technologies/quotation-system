@@ -264,7 +264,7 @@ test("J6: formula set author → assign → new version → assign → what pinn
         expect(v5).toMatchObject({ name, version: 5, locked: false });
         await json(await sa.patch(`${SA}/formula-sets/${v5.id}`, { data: { body: cloisonsV6Body } }));
         // Stage 40 T0/T1: the Stage 40 v6 body reads nine DOOR params the starter catalog does not have (the compatibility
-        // check refuses an assignment with a missing_param warning). Add them to THIS throwaway org's own DOOR type (SuperAdmin
+        // check only warns: the org PATCH route saves and returns 200 with missing_param warnings). Add them to THIS throwaway org's own DOOR type (SuperAdmin
         // route, org id from createThrowawayOrg); free-text fields, because the schema has no number type (runbook step 2 says
         // "number": a plain `field` whose decimal values are matched canonically, lib/inventory-matches.ts).
         const doorTypeId = await typeIdIn(admin, org.slug, "DOOR");
@@ -299,7 +299,7 @@ test("J6: formula set author → assign → new version → assign → what pinn
         expect(p5Ids).toHaveLength(1);
         const [p5WallId] = p5Ids;
         // Use plain doorCfg (hasLeaf:"Yes") — doorCloser/framedDoorSeal fire when hasLeaf=='Yes',
-        // quantity defaults to 1 (isDoubleLeaf is absent/falsy). The hardcoded codes are what this test checks.
+        // quantity defaults to 1 (isDoubleLeaf is absent/falsy). The closer and seal codes come from the catalog params set in door5Cfg (Q-D70).
         const handleCode = `${run.prefix}j6-handle`.toUpperCase();
         const bigLeafCode = `${run.prefix}j6-biglf`.toUpperCase();
         for (const c of [handleCode, bigLeafCode]) await json(await admin.post(B("/inventory"), { data: { code: c, name: `${c} name`, measurementUnit: "pieces", perUnitQuantity: 1, active: true } }), 201);
