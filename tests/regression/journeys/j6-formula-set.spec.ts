@@ -309,11 +309,12 @@ test("J6: formula set author → assign → new version → assign → what pinn
         // so fieldTypes.get("doorThickness") === undefined and no match would be found either way.)
         expect(p5Problems.some((p) => p.kind === "UNRESOLVED_MATCH" && p.locus?.formulaId === "doorGlass"), "doorGlass must give UNRESOLVED_MATCH").toBe(true);
 
-        // Stage 40 T1 (Batch 3 API AC2 + UI-AC3 data): a DOOR-typed m2 item with a doorThickness Matches row bills the door glass.
+        // Stage 40 T1 (Batch 3 API AC2 + UI-AC3 data): a DOOR-typed m2 item with exactly the Matches rows doorType + doorThickness
+        // (exactKeys, Q-D69; doorType "Simple Glass" is what doorCfg uses) bills the door glass.
         for (const code of ["DOOR-CLOSER", "FRAMED-DOOR-SEAL"]) await json(await admin.post(B("/inventory"), { data: { code, name: `${code} name`, measurementUnit: "pieces", perUnitQuantity: 1, active: true } }), 201);
         const glassItem = async (thickness: string) => {
           const code = `${run.prefix}j6-dg${thickness}`.toUpperCase();
-          const r = await admin.post(B("/inventory"), { data: { code, name: `${code} name`, measurementUnit: "m²", perUnitQuantity: 1, soldInWholePacks: false, componentTypeId: doorTypeId, attributes: { doorThickness: thickness }, active: true } });
+          const r = await admin.post(B("/inventory"), { data: { code, name: `${code} name`, measurementUnit: "m²", perUnitQuantity: 1, soldInWholePacks: false, componentTypeId: doorTypeId, attributes: { doorType: "Simple Glass", doorThickness: thickness }, active: true } });
           expect(r.status(), await r.text()).toBe(201);
           return code;
         };
@@ -343,7 +344,7 @@ test("J6: formula set author → assign → new version → assign → what pinn
         expect(calc12.materialList.find((l) => l.code === dg10), "the 10 item is not billed for a 12 door").toBeUndefined();
 
         // Stage 40 Batch 7 (Q-D68): glassPane bills the whole partition (width x height) on a GLASS item matched by
-        // Glass type + Thickness. A glass-only 2000 x 3000 wall: no GLASS item gives UNRESOLVED_MATCH, then the item bills 6 m2.
+        // Glass type + Thickness (exactKeys, Q-D69: no other rows). A glass-only 2000 x 3000 wall: no GLASS item gives UNRESOLVED_MATCH, then the item bills 6 m2.
         const p6 = await json<{ project: { id: string; formulaSetId: string } }>(await admin.post(B("/projects"), { data: { name: `${run.prefix}j6-p6`, currency: "AED", projectLocation: "Dubai UAE" } }), 201);
         expect(p6.project.formulaSetId).toBe(v5.id);
         const { partitionIds: [p6WallId] } = await buildRoom(admin, org.slug, run.prefix, p6.project.id, [PLAIN, wallOf(2000, 3000), PLAIN]);

@@ -47,25 +47,35 @@ export interface MatchQuery {
   visibleKeys: ReadonlySet<string>;
   /** fieldKey -> field type of the Selection's (snapshot) schema. */
   fieldTypes: ReadonlyMap<string, string>;
+  /** Q-D69: when set, only items whose Matches row key SET equals this list are candidates. */
+  exactKeys?: ReadonlyArray<string>;
 }
 
 export function matchItems(
   candidates: ReadonlyArray<MatchCandidate>,
   q: MatchQuery,
-): { matched: MatchCandidate[]; inactive: MatchCandidate[] } {
+): { matched: MatchCandidate[]; inactive: MatchCandidate[]; keySetMisses: MatchCandidate[] } {
   const matched: MatchCandidate[] = [];
   const inactive: MatchCandidate[] = [];
+  const keySetMisses: MatchCandidate[] = [];
+  const exact = q.exactKeys ? new Set(q.exactKeys) : null;
   for (const c of candidates) {
     if (c.componentTypeId !== q.typeId || c.measurementUnit !== q.unit) continue;
     const entries = Object.entries(c.rows);
     if (entries.length === 0) continue;
+    const keySetOk = exact === null || (entries.length === exact.size && entries.every(([key]) => exact.has(key)));
     const all = entries.every(([key, want]) => {
       const type = q.fieldTypes.get(key);
       if (type === undefined || !q.visibleKeys.has(key)) return false;
       return canonicalMatchValue(q.values[key], type) === want;
     });
     if (!all) continue;
+    if (!keySetOk) {
+      // Near miss: every row equals the Selection but the key set differs. Only active items are reported.
+      if (c.active) keySetMisses.push(c);
+      continue;
+    }
     (c.active ? matched : inactive).push(c);
   }
-  return { matched, inactive };
+  return { matched, inactive, keySetMisses };
 }

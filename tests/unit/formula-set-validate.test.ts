@@ -88,6 +88,39 @@ describe("Stage 37 B2 materialMatch (Unit AC2)", () => {
   test("existing materialCode documents still pass", () => {
     assert.equal(validateFormulaSetBody(minimalV2()).ok, true);
   });
+
+  // Q-D69 (Stage 40 Batch 7, AC7): exactKeys
+  describe("exactKeys", () => {
+    // The slot declares glassCode (requiredParams) and thickness (summaryParams value).
+    const run = (exactKeys: unknown) => {
+      const body = minimalV2({ materialCode: undefined, materialMatch: { itemType: "GLASS", exactKeys }, unit: "m²" });
+      (body.slots.GLASS as Record<string, unknown>).summaryParams = { thickness: "thickness" };
+      return validateFormulaSetBody(body);
+    };
+    test("declared keys (requiredParams key and summaryParams value) pass, order free", () => {
+      assert.equal(run(["glassCode", "thickness"]).ok, true);
+      assert.equal(run(["thickness", "glassCode"]).ok, true);
+    });
+    const bad: Array<[string, unknown, RegExp]> = [
+      ["[]", [], /non-empty array/],
+      ['"x"', "x", /non-empty array/],
+      ["[1]", [1], /non-empty strings/],
+      ['[""]', [""], /non-empty strings/],
+      ['["  "]', ["  "], /non-empty strings/],
+      ["duplicate", ["thickness", "thickness"], /duplicate key "thickness"/],
+      ["undeclared key", ["glassCode", "nope"], /key "nope" is not declared by slot "GLASS"/],
+    ];
+    for (const [label, value, re] of bad) {
+      test(`exactKeys ${label} is rejected`, () => {
+        const r = run(value);
+        assert.equal(r.ok, false);
+        assert.ok(errorsOf(r).some((e) => re.test(e)), errorsOf(r).join("; "));
+      });
+    }
+    test("a third unknown key inside materialMatch is rejected", () => {
+      assert.ok(errorsOf(match({ materialMatch: { itemType: "GLASS", third: 1 } })).some((e) => /only accepts itemType and exactKeys \(got third\)/.test(e)));
+    });
+  });
 });
 
 // ── v2 — Validator 1: undeclared param.* ──────────────────────────────────────────────────────

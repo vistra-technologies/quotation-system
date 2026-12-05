@@ -33,7 +33,14 @@ export interface FormulaDef {
    * Stage 37: bill every ACTIVE inventory item of `itemType` (must equal `slot`) whose Matches rows all equal the
    * Selection's visible values (formula-engine.md 7a). Exactly one of materialCode / materialMatch.
    */
-  materialMatch?: { itemType: string };
+  materialMatch?: {
+    itemType: string;
+    /**
+     * Stage 40 Batch 7 (Q-D69): an item is a candidate only if the set of its Matches row keys equals this list
+     * (order irrelevant, no missing key, no extra key). Absent = Stage 37 behaviour.
+     */
+    exactKeys?: string[];
+  };
   /** A lib/units.ts MEASUREMENT_UNITS value — hard-matched against InventoryItem.measurementUnit. */
   unit: string;
   /** expr-eval expression. */

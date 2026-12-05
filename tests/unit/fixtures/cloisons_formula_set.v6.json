@@ -279,7 +279,11 @@
       "grain": "CELL",
       "quantity": "max(0, cell.widthMm - 220) * max(0, cell.heightMm - 175) / 1000000",
       "materialMatch": {
-        "itemType": "DOOR"
+        "itemType": "DOOR",
+        "exactKeys": [
+          "doorType",
+          "doorThickness"
+        ]
       }
     },
     {
@@ -423,7 +427,11 @@
       "grain": "PARTITION",
       "quantity": "partition.widthMm * partition.heightMm / 1000000",
       "materialMatch": {
-        "itemType": "GLASS"
+        "itemType": "GLASS",
+        "exactKeys": [
+          "glassType",
+          "thickness"
+        ]
       }
     }
   ],

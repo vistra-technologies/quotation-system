@@ -261,18 +261,20 @@ function emitMatchLines(
   rawLines: RawMaterialLine[],
   collector: ProblemCollector,
   candidates: ReadonlyArray<MatchCandidate>,
-  formula: { id: string; unit: string; aggregation?: "pool" | "perRun" },
+  formula: { id: string; unit: string; aggregation?: "pool" | "perRun"; materialMatch?: { exactKeys?: string[] } },
   slotCode: string,
   sel: PreparedSelection,
   site: MatchSite,
   req: number,
 ): void {
-  const { matched, inactive } = matchItems(candidates, {
+  const exactKeys = formula.materialMatch?.exactKeys;
+  const { matched, inactive, keySetMisses } = matchItems(candidates, {
     typeId: sel.componentTypeId,
     unit: formula.unit,
     values: sel.config,
     visibleKeys: sel.visibleKeys,
     fieldTypes: sel.fieldTypes,
+    exactKeys,
   });
   if (matched.length > 0) {
     for (const item of matched) {
@@ -319,13 +321,33 @@ function emitMatchLines(
     }
     return out;
   };
-  let choices = choose((key) => rowKeys.has(key));
+  // Q-D69: with exactKeys the choices are the Selection's visible values of those fields, in list order.
+  let choices: string[] = [];
+  if (exactKeys) {
+    for (const key of exactKeys) {
+      const type = sel.fieldTypes.get(key);
+      if (type === undefined || !sel.visibleKeys.has(key)) continue;
+      const v = canonicalMatchValue(sel.config[key], type);
+      if (v !== null) choices.push(v);
+    }
+  } else {
+    choices = choose((key) => rowKeys.has(key));
+  }
   if (choices.length === 0) choices = choose((_, type) => type === "dropdown" || type === "radio");
   const text = choices.length > 0 ? choices.join(" · ") : "this selection";
+  let message = `No active ${slotCode} inventory item matches ${text}`;
+  if (exactKeys) {
+    message += `; Matches fields must be exactly ${exactKeys.join(", ")}`;
+    if (keySetMisses.length > 0) {
+      const shown = keySetMisses.slice(0, 3).map((c) => c.code).join(", ");
+      const more = keySetMisses.length - 3;
+      message += `; skipped (different fields): ${shown}${more > 0 ? ` and ${more} more` : ""}`;
+    }
+  }
   collector.add({
     kind: "UNRESOLVED_MATCH",
     scope: "INVENTORY",
-    message: `No active ${slotCode} inventory item matches ${text}`,
+    message,
     matchChoices: text,
     locus: {
       floorId: site.floorId,

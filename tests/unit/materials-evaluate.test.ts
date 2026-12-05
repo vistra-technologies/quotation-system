@@ -1651,15 +1651,15 @@ describe("v6 glassPane and doorGlass deductions (Stage 40 Batch 7, Q-D68)", () =
     takenAt: "2026-12-05T00:00:00.000Z",
     componentTypes: [
       { id: "ct-glass", code: "GLASS", name: "GLASS", active: true, fieldsSchema: [fld("glassType"), fld("thickness")] as never, fieldOptionsConfig: {} },
-      { id: "ct-door", code: "DOOR", name: "DOOR", active: true, fieldsSchema: [fld("doorThickness")] as never, fieldOptionsConfig: {} },
+      { id: "ct-door", code: "DOOR", name: "DOOR", active: true, fieldsSchema: [fld("doorType"), fld("doorThickness")] as never, fieldOptionsConfig: {} },
     ],
   };
   type Cand = import("../../lib/materials/match").MatchCandidate;
   const glassItem = (code: string, glassType: string, thickness: string): Cand =>
     ({ code, componentTypeId: "ct-glass", measurementUnit: "m²", active: true, rows: { glassType, thickness } });
-  const doorItem: Cand = { code: "DOOR-GLASS-10", componentTypeId: "ct-door", measurementUnit: "m²", active: true, rows: { doorThickness: "10" } };
+  const doorItem: Cand = { code: "DOOR-GLASS-10", componentTypeId: "ct-door", measurementUnit: "m²", active: true, rows: { doorType: "Simple Glass", doorThickness: "10" } };
   const selGlass = (glassType = "ID1", thickness = "12.76") => ({ id: "sel-glass", componentTypeId: "ct-glass", config: { glassType, thickness } });
-  const selDoor = { id: "sel-door", componentTypeId: "ct-door", config: { doorThickness: "10" } };
+  const selDoor = { id: "sel-door", componentTypeId: "ct-door", config: { doorType: "Simple Glass", doorThickness: "10" } };
 
   function run(w: number, h: number, sections: unknown[], selections: unknown[], inventory: Cand[]) {
     return buildMaterials({
@@ -1748,5 +1748,45 @@ describe("v6 glassPane and doorGlass deductions (Stage 40 Batch 7, Q-D68)", () =
     const dg = lines(r, "doorGlass");
     assert.equal(dg.length, 1);
     assert.ok(Math.abs(dg[0].requirement - 1.309) < 1e-9, `got ${dg[0].requirement}`);
+  });
+  // ─── Q-D69 exactKeys (Unit AC6) ─────────────────────────────────────────────
+  const glassMsg = (r: ReturnType<typeof run>) => unresolved(r, "glassPane").map((p) => p.message);
+
+  test("AC6 worked example: thickness-only item is skipped and named; adding the exact item bills 2.88", () => {
+    const a: Cand = { code: "A", componentTypeId: "ct-glass", measurementUnit: "m²", active: true, rows: { thickness: "12" } };
+    const only = run(1200, 2400, glassOnly(1200, 2400), [selGlass("ID1", "12")], [a]);
+    assert.equal(lines(only, "glassPane").length, 0);
+    assert.deepEqual(glassMsg(only), ["No active GLASS inventory item matches ID1 · 12; Matches fields must be exactly glassType, thickness; skipped (different fields): A"]);
+    const both = run(1200, 2400, glassOnly(1200, 2400), [selGlass("ID1", "12")], [a, glassItem("B", "ID1", "12")]);
+    const l = lines(both, "glassPane");
+    assert.deepEqual(l.map((x) => x.code), ["B"]);
+    assert.ok(Math.abs(l[0].requirement - 2.88) < 1e-9);
+    assert.equal(both.collector.hasAny(), false);
+    const other = run(1200, 2400, glassOnly(1200, 2400), [selGlass("ID2", "12")], [a, glassItem("B", "ID1", "12")]);
+    assert.equal(lines(other, "glassPane").length, 0);
+  });
+
+  test("AC6 message without near misses has no skipped clause", () => {
+    const r = run(1200, 2400, glassOnly(1200, 2400), [selGlass("ID1", "12")], []);
+    assert.deepEqual(glassMsg(r), ["No active GLASS inventory item matches ID1 · 12; Matches fields must be exactly glassType, thickness"]);
+  });
+
+  test("AC6 skipped list is cut at 3 codes, then 'and N more'", () => {
+    const misses: Cand[] = ["M1", "M2", "M3", "M4"].map((code) => ({ code, componentTypeId: "ct-glass", measurementUnit: "m²", active: true, rows: { thickness: "12" } }));
+    const r = run(1200, 2400, glassOnly(1200, 2400), [selGlass("ID1", "12")], misses);
+    assert.deepEqual(glassMsg(r), ["No active GLASS inventory item matches ID1 · 12; Matches fields must be exactly glassType, thickness; skipped (different fields): M1, M2, M3 and 1 more"]);
+  });
+
+  test("AC6 doorGlass: a thickness-only door item gives UNRESOLVED_MATCH naming doorType, doorThickness; door type + thickness bills 1.309", () => {
+    const thicknessOnly: Cand = { code: "DG-T", componentTypeId: "ct-door", measurementUnit: "m²", active: true, rows: { doorThickness: "10" } };
+    const sections = [{ widthMm: 900, cells: [{ heightMm: 2100, selectionId: "sel-door" }] }];
+    const bad = run(900, 2100, sections, [selDoor], [thicknessOnly]);
+    assert.equal(lines(bad, "doorGlass").length, 0);
+    assert.deepEqual(unresolved(bad, "doorGlass").map((p) => p.message),
+      ["No active DOOR inventory item matches Simple Glass · 10; Matches fields must be exactly doorType, doorThickness; skipped (different fields): DG-T"]);
+    const good = run(900, 2100, sections, [selDoor], [thicknessOnly, doorItem]);
+    const dg = lines(good, "doorGlass");
+    assert.deepEqual(dg.map((l) => l.code), ["DOOR-GLASS-10"]);
+    assert.ok(Math.abs(dg[0].requirement - 1.309) < 1e-9);
   });
 });

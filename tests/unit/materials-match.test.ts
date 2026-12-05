@@ -260,3 +260,56 @@ describe("UNRESOLVED_MATCH dedupe", () => {
     assert.equal(ps.find((p) => p.matchChoices === "ID1 · 12.76")?.occurrenceCount, 2);
   });
 });
+
+// ─── exactKeys (Stage 40 Batch 7, Q-D69, Unit AC5) ───────────────────────────
+
+describe("matchItems exactKeys (Q-D69)", () => {
+  const vals = { glassType: "ID1", thickness: "12" };
+  const q = (over: Record<string, unknown> = {}) => query(vals, { exactKeys: ["glassType", "thickness"], ...over });
+  const exact = cand("EXACT", { glassType: "ID1", thickness: "12" });
+
+  test("rows equal to the key set and the values match", () => {
+    const r = matchItems([exact], q());
+    assert.deepEqual(r.matched.map((c) => c.code), ["EXACT"]);
+    assert.equal(r.keySetMisses.length, 0);
+  });
+
+  test("a subset (thickness only) is skipped and listed as a key set miss", () => {
+    const sub = cand("SUB", { thickness: "12" });
+    const r = matchItems([sub, exact], q());
+    assert.deepEqual(r.matched.map((c) => c.code), ["EXACT"]);
+    assert.deepEqual(r.keySetMisses.map((c) => c.code), ["SUB"]);
+  });
+
+  test("a superset (plus film) is skipped and listed as a key set miss", () => {
+    const sup = cand("SUP", { glassType: "ID1", thickness: "12", film: "Yes" });
+    const r = matchItems([sup], q({ values: { ...vals, film: true } }));
+    assert.equal(r.matched.length, 0);
+    assert.deepEqual(r.keySetMisses.map((c) => c.code), ["SUP"]);
+  });
+
+  test("row key order is irrelevant", () => {
+    const r = matchItems([cand("REV", { thickness: "12", glassType: "ID1" })], q());
+    assert.deepEqual(r.matched.map((c) => c.code), ["REV"]);
+  });
+
+  test("an exact-set item with a wrong value is neither matched nor a miss", () => {
+    const r = matchItems([cand("WRONG", { glassType: "ID2", thickness: "12" })], q());
+    assert.equal(r.matched.length, 0);
+    assert.equal(r.keySetMisses.length, 0);
+    assert.equal(r.inactive.length, 0);
+  });
+
+  test("an inactive exact-set item lands in inactive; an inactive subset item nowhere", () => {
+    const r = matchItems([cand("OFF", { glassType: "ID1", thickness: "12" }, { active: false }), cand("OFFSUB", { thickness: "12" }, { active: false })], q());
+    assert.deepEqual(r.inactive.map((c) => c.code), ["OFF"]);
+    assert.equal(r.matched.length, 0);
+    assert.equal(r.keySetMisses.length, 0);
+  });
+
+  test("without exactKeys the subset item matches (Stage 37 unchanged) and no misses are reported", () => {
+    const r = matchItems([cand("SUB", { thickness: "12" })], query(vals));
+    assert.deepEqual(r.matched.map((c) => c.code), ["SUB"]);
+    assert.equal(r.keySetMisses.length, 0);
+  });
+});

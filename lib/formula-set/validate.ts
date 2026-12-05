@@ -5,6 +5,7 @@
  * Implements formula-engine.md §6 exactly.
  */
 import { Parser } from "expr-eval";
+import { keysReferencedBySet } from "@/lib/formula-compat";
 import { isMeasurementUnit, MEASUREMENT_UNIT_LIST } from "@/lib/units";
 
 const parser = new Parser();
@@ -275,11 +276,32 @@ export function validateFormulaSetBody(body: unknown): { ok: true } | { ok: fals
     if (hasMatch) {
       const mm = fRec.materialMatch;
       if (!isRecord(mm)) {
-        errors.push(`formula "${id}": materialMatch must be an object { itemType }`);
+        errors.push(`formula "${id}": materialMatch must be an object { itemType, exactKeys? }`);
       } else {
-        const extra = Object.keys(mm).filter((k) => k !== "itemType");
+        const extra = Object.keys(mm).filter((k) => k !== "itemType" && k !== "exactKeys");
         if (extra.length > 0) {
-          errors.push(`formula "${id}": materialMatch only accepts itemType (got ${extra.join(", ")})`);
+          errors.push(`formula "${id}": materialMatch only accepts itemType and exactKeys (got ${extra.join(", ")})`);
+        }
+        if (Object.prototype.hasOwnProperty.call(mm, "exactKeys")) {
+          const ek = mm.exactKeys;
+          if (!Array.isArray(ek) || ek.length === 0) {
+            errors.push(`formula "${id}": materialMatch.exactKeys must be a non-empty array of field keys`);
+          } else {
+            const declared = new Set(keysReferencedBySet(body as never, String(fRec.slot)));
+            const seenKeys = new Set<string>();
+            for (const k of ek as unknown[]) {
+              if (typeof k !== "string" || k.trim() === "") {
+                errors.push(`formula "${id}": materialMatch.exactKeys entries must be non-empty strings`);
+              } else if (seenKeys.has(k)) {
+                errors.push(`formula "${id}": materialMatch.exactKeys has a duplicate key "${k}"`);
+              } else {
+                seenKeys.add(k);
+                if (!declared.has(k)) {
+                  errors.push(`formula "${id}": materialMatch.exactKeys key "${k}" is not declared by slot "${String(fRec.slot)}" (requiredParams or summaryParams)`);
+                }
+              }
+            }
+          }
         }
         if (typeof mm.itemType !== "string") {
           errors.push(`formula "${id}": materialMatch.itemType must be a string`);

@@ -87,17 +87,27 @@ test.describe("SuperAdmin formula sets", () => {
     expect((await list(sa)).filter((s) => s.name.startsWith(bad))).toEqual([]);
   });
 
-  test("Stage 37 B2 materialMatch validator: where / itemType != slot / both / neither -> 400 with the exact error; a valid materialMatch set is accepted", async ({ sa, run, ledger }) => {
+  test("Stage 37 B2 materialMatch validator (+ Stage 40 B7 exactKeys): where / itemType != slot / both / neither / exactKeys errors -> 400 with the exact error; a valid materialMatch set is accepted", async ({ sa, run, ledger }) => {
     const bad = `${run.prefix}fsmm-${tag()}`;
-    const slots = { GLASS: { role: "glass" } };
+    const slots = { GLASS: { role: "glass", requiredParams: [{ key: "glassType" }, { key: "thickness" }] } };
     const f = (over: Record<string, unknown>) => ({
       schemaVersion: 2, slots, formulas: [{ id: "glassPane", slot: "GLASS", grain: "CELL", unit: "m²", quantity: "cell.widthMm * cell.heightMm / 1000000", ...over }],
     });
+    const ek = (exactKeys: unknown) => f({ materialMatch: { itemType: "GLASS", exactKeys } });
     const cases: Array<[string, unknown, string]> = [
       ["where present", f({ materialMatch: { itemType: "GLASS" }, where: { a: "b" } }), `formula "glassPane": "where" is not supported; item selection is done by Matches rows on inventory items`],
       ["itemType != slot", f({ materialMatch: { itemType: "DOOR" } }), `formula "glassPane": materialMatch.itemType "DOOR" must equal the formula slot "GLASS"`],
       ["both keys", f({ materialMatch: { itemType: "GLASS" }, materialCode: "X" }), `formula "glassPane": exactly one of materialCode or materialMatch is allowed, not both`],
       ["neither key", f({}), `formula "glassPane": exactly one of materialCode or materialMatch is required`],
+      // Stage 40 Batch 7 (Q-D69): materialMatch.exactKeys. The slot declares glassType and thickness.
+      ["unknown materialMatch key", f({ materialMatch: { itemType: "GLASS", third: 1 } }), `formula "glassPane": materialMatch only accepts itemType and exactKeys (got third)`],
+      ["exactKeys []", ek([]), `formula "glassPane": materialMatch.exactKeys must be a non-empty array of field keys`],
+      ["exactKeys string", ek("x"), `formula "glassPane": materialMatch.exactKeys must be a non-empty array of field keys`],
+      ["exactKeys [1]", ek([1]), `formula "glassPane": materialMatch.exactKeys entries must be non-empty strings`],
+      ["exactKeys [\"\"]", ek([""]), `formula "glassPane": materialMatch.exactKeys entries must be non-empty strings`],
+      ["exactKeys whitespace", ek(["  "]), `formula "glassPane": materialMatch.exactKeys entries must be non-empty strings`],
+      ["exactKeys duplicate", ek(["glassType", "glassType"]), `formula "glassPane": materialMatch.exactKeys has a duplicate key "glassType"`],
+      ["exactKeys undeclared", ek(["glassType", "nope"]), `formula "glassPane": materialMatch.exactKeys key "nope" is not declared by slot "GLASS" (requiredParams or summaryParams)`],
     ];
     for (const [what, body, msg] of cases) {
       const r = await sa.post(`${SA}/formula-sets`, { data: { name: bad, body } });
@@ -111,6 +121,9 @@ test.describe("SuperAdmin formula sets", () => {
     const ok = await postFormulaSet(sa, ledger, { name: `${run.prefix}fsmm-ok-${tag()}`, body: f({ materialMatch: { itemType: "GLASS" } }) });
     const created = (await json<{ formulaSet: FormulaSetDetail }>(ok, 201)).formulaSet;
     expect(created.body).toEqual(f({ materialMatch: { itemType: "GLASS" } }));
+    // a valid exactKeys set is accepted and stored verbatim
+    const okEk = await postFormulaSet(sa, ledger, { name: `${run.prefix}fsmm-ek-${tag()}`, body: ek(["thickness", "glassType"]) });
+    expect((await json<{ formulaSet: FormulaSetDetail }>(okEk, 201)).formulaSet.body).toEqual(ek(["thickness", "glassType"]));
   });
 
   test("Stage 39 perRun aggregation validator: anything but \"pool\" / \"perRun\" -> 400 naming the formula, nothing created; pool and perRun are accepted and stored verbatim", async ({ sa, run, ledger }) => {
