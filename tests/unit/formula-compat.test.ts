@@ -13,6 +13,7 @@ import {
 } from "../../lib/formula-compat";
 import type { ConfigSnapshot } from "../../lib/config-snapshot";
 import type { FormulaSetBody } from "../../lib/summary/types";
+import cloisonsV6 from "./fixtures/cloisons_formula_set.v6.json";
 
 const body: FormulaSetBody = {
   slots: {
@@ -272,4 +273,27 @@ describe("describeGuardViolation", () => {
     assert.match(deleted, /DOOR/);
     assert.match(deleted, /Standard v2/);
   });
+});
+
+describe("Cloisons v6 compatibility (Q-D70)", () => {
+  const v6 = cloisonsV6 as unknown as FormulaSetBody;
+  const doorKeys = keysReferencedBySet(v6, "DOOR");
+  const glassKeys = keysReferencedBySet(v6, "GLASS");
+  const types = (door: string[]) => snap([
+    { code: "GLASS", keys: glassKeys.map((k) => [k] as [string]) },
+    { code: "DOOR", keys: door.map((k) => [k] as [string]) },
+  ]);
+
+  test("the v6 DOOR slot declares doorCloserCode and framedDoorSealCode; a complete schema is compatible", () => {
+    assert.ok(doorKeys.includes("doorCloserCode") && doorKeys.includes("framedDoorSealCode"));
+    assert.deepEqual(checkStructuralCompatibility(v6, types(doorKeys)), { ok: true });
+  });
+
+  for (const key of ["doorCloserCode", "framedDoorSealCode"]) {
+    test(`a DOOR schema missing ${key} reports it as a missing param`, () => {
+      const r = checkStructuralCompatibility(v6, types(doorKeys.filter((k) => k !== key)));
+      assert.equal(r.ok, false);
+      if (!r.ok) assert.deepEqual(r.missingParams, [{ code: "DOOR", key }]);
+    });
+  }
 });

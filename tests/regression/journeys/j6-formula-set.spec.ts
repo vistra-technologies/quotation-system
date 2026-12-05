@@ -256,14 +256,14 @@ test("J6: formula set author → assign → new version → assign → what pinn
         expect((await recompute(p4.project.id)).materialList, "Recompute keeps the v4 quantities").toEqual(k4.materialList);
 
         // Batch 2 AC3: v5 = Stage 40 v6 body (36 formulas: doorCloser, framedDoorSeal, doorGlass, glassPane).
-        // DOOR-CLOSER and FRAMED-DOOR-SEAL are hardcoded codes with no inventory item in the throwaway org.
+        // Q-D70: doorCloser / framedDoorSeal read the catalog params doorCloserCode / framedDoorSealCode; their items do not exist yet.
         // Submit Design with a door cell is refused with UNRESOLVED_CODE for each.
         const rv5 = await sa.post(`${SA}/formula-sets/${v4!.id}/version`, { data: {} });
         v5 = (await json<{ formulaSet: FormulaSetDetail }>(rv5, 201)).formulaSet;
         ledgerFormulaSet(sa, ledger, v5);
         expect(v5).toMatchObject({ name, version: 5, locked: false });
         await json(await sa.patch(`${SA}/formula-sets/${v5.id}`, { data: { body: cloisonsV6Body } }));
-        // Stage 40 T0/T1: the Stage 40 v6 body reads seven DOOR params the starter catalog does not have (the compatibility
+        // Stage 40 T0/T1: the Stage 40 v6 body reads nine DOOR params the starter catalog does not have (the compatibility
         // check refuses an assignment with a missing_param warning). Add them to THIS throwaway org's own DOOR type (SuperAdmin
         // route, org id from createThrowawayOrg); free-text fields, because the schema has no number type (runbook step 2 says
         // "number": a plain `field` whose decimal values are matched canonically, lib/inventory-matches.ts).
@@ -277,14 +277,22 @@ test("J6: formula set author → assign → new version → assign → what pinn
           addField("floorMachineCode", "Floor Machine Code", false),
           addField("patchFittingCode", "Patch Fitting Code", false),
           addField("dropSealCode", "Drop Seal Code", false),
+          addField("doorCloserCode", "Door Closer Code", false),
+          addField("framedDoorSealCode", "Framed Door Seal Code", false),
           { key: "doorThickness", label: "Door Thickness", type: "field", required: true, basic: true },
         ];
+        // Q-D70: the compatibility check only WARNS (S25-13, 200 with warnings): before the two new code fields exist,
+        // assigning the v6 body names both as missing params; after the fields are added (next line) it is clean.
+        const early = await json<{ warnings: Array<{ kind: string; code: string; key?: string }> }>(await sa.patch(`${SA}/orgs/${org.id}`, { data: { formulaSetId: v5.id } }));
+        for (const key of ["doorCloserCode", "framedDoorSealCode"]) {
+          expect(early.warnings.some((w) => w.kind === "missing_param" && w.code === "DOOR" && w.key === key), `${key} warned as missing`).toBe(true);
+        }
         await json(await sa.patch(`${SA}/component-types/${doorTypeId}`, { data: { orgId: org.id, fieldsSchema: [...doorType.fieldsSchema, ...newFields] } }));
         expect(await assign(v5.id)).toMatchObject({ activeFormulaSetId: v5.id, formulaSetLabel: `${name} v5` });
 
         // Build a project with a door cell using the existing door items.
         // Note: v6 uses cornerConnBigLeafCode (not cornerConnBigCode) so a MISSING_PARAM will appear for
-        // cornerConnBig; that is acceptable — the test only asserts the UNRESOLVED_CODE for DOOR-CLOSER.
+        // cornerConnBig; that is acceptable — the test only asserts the UNRESOLVED_CODE for the closer code.
         const p5 = await json<{ project: { id: string; formulaSetId: string } }>(await admin.post(B("/projects"), { data: { name: `${run.prefix}j6-p5`, currency: "AED", projectLocation: "Dubai UAE" } }), 201);
         expect(p5.project.formulaSetId).toBe(v5.id);
         const { partitionIds: p5Ids } = await buildRoom(admin, org.slug, run.prefix, p5.project.id, [PLAIN, wallOf(2000, 3000), PLAIN]);
@@ -295,14 +303,16 @@ test("J6: formula set author → assign → new version → assign → what pinn
         const handleCode = `${run.prefix}j6-handle`.toUpperCase();
         const bigLeafCode = `${run.prefix}j6-biglf`.toUpperCase();
         for (const c of [handleCode, bigLeafCode]) await json(await admin.post(B("/inventory"), { data: { code: c, name: `${c} name`, measurementUnit: "pieces", perUnitQuantity: 1, active: true } }), 201);
-        const door5Cfg = (thickness: string) => doorCfg(door, { isDoubleLeaf: "No", handleCode, cornerConnBigLeafCode: bigLeafCode, doorThickness: thickness });
+        const closerCode = `${run.prefix}j6-closer`.toUpperCase();
+        const sealCode = `${run.prefix}j6-fdseal`.toUpperCase();
+        const door5Cfg = (thickness: string) => doorCfg(door, { isDoubleLeaf: "No", handleCode, cornerConnBigLeafCode: bigLeafCode, doorCloserCode: closerCode, framedDoorSealCode: sealCode, doorThickness: thickness });
         const ds5 = await addSelection(admin, org.slug, p5.project.id, "DOOR", `${run.prefix}J6 Door 5`, door5Cfg("10"));
         await json(await admin.patch(B(`/partitions/${p5WallId}`), { data: { heightMm: 3000, design: designOf([[2000, [[3000, ds5]]]]) } }));
-        // Submit Design: expect 422 — DOOR-CLOSER and FRAMED-DOOR-SEAL are not in this org's inventory.
+        // Submit Design: expect 422 — the closer and framed door seal codes are not in this org's inventory.
         const submitResp5 = await admin.post(B(`/projects/${p5.project.id}/submit-design`), { data: {} });
         const { problems: p5Problems } = await refused(submitResp5);
-        expect(p5Problems.some((p) => p.kind === "UNRESOLVED_CODE" && p.code === "DOOR-CLOSER"), "DOOR-CLOSER must give UNRESOLVED_CODE").toBe(true);
-        expect(p5Problems.some((p) => p.kind === "UNRESOLVED_CODE" && p.code === "FRAMED-DOOR-SEAL"), "FRAMED-DOOR-SEAL must give UNRESOLVED_CODE").toBe(true);
+        expect(p5Problems.some((p) => p.kind === "UNRESOLVED_CODE" && p.code === closerCode), "the closer code must give UNRESOLVED_CODE").toBe(true);
+        expect(p5Problems.some((p) => p.kind === "UNRESOLVED_CODE" && p.code === sealCode), "the framed door seal code must give UNRESOLVED_CODE").toBe(true);
         // Batch 3 AC1 (j6): doorGlass formula fires for the door cell; no DOOR-typed m² item with
         // Matches rows exists in this throwaway org, so it gives UNRESOLVED_MATCH.
         // (Even if such an item existed, the DOOR type here has no doorThickness field in its schema,
@@ -311,7 +321,7 @@ test("J6: formula set author → assign → new version → assign → what pinn
 
         // Stage 40 T1 (Batch 3 API AC2 + UI-AC3 data): a DOOR-typed m2 item with exactly the Matches rows doorType + doorThickness
         // (exactKeys, Q-D69; doorType "Simple Glass" is what doorCfg uses) bills the door glass.
-        for (const code of ["DOOR-CLOSER", "FRAMED-DOOR-SEAL"]) await json(await admin.post(B("/inventory"), { data: { code, name: `${code} name`, measurementUnit: "pieces", perUnitQuantity: 1, active: true } }), 201);
+        for (const code of [closerCode, sealCode]) await json(await admin.post(B("/inventory"), { data: { code, name: `${code} name`, measurementUnit: "pieces", perUnitQuantity: 1, active: true } }), 201);
         const glassItem = async (thickness: string) => {
           const code = `${run.prefix}j6-dg${thickness}`.toUpperCase();
           const r = await admin.post(B("/inventory"), { data: { code, name: `${code} name`, measurementUnit: "m²", perUnitQuantity: 1, soldInWholePacks: false, componentTypeId: doorTypeId, attributes: { doorType: "Simple Glass", doorThickness: thickness }, active: true } });
@@ -328,8 +338,8 @@ test("J6: formula set author → assign → new version → assign → what pinn
         // Q-D68: the 2000 x 3000 door cell bills (2000 - 220) x (3000 - 175) / 1e6 = 5.0285 m2 (requirement exact; quantity rounded to 2 decimal places, not whole packs)
         expect(line10!.requirement).toBeCloseTo(5.0285, 6);
         expect(line10!.quantity).toBe(5.03);
-        expect(calc10.materialList.find((l) => l.code === "DOOR-CLOSER")).toMatchObject({ quantity: 1 });
-        expect(calc10.materialList.find((l) => l.code === "FRAMED-DOOR-SEAL")).toMatchObject({ quantity: 1 });
+        expect(calc10.materialList.find((l) => l.code === closerCode)).toMatchObject({ quantity: 1 });
+        expect(calc10.materialList.find((l) => l.code === sealCode)).toMatchObject({ quantity: 1 });
         // thickness 12 with no 12 item: UNRESOLVED_MATCH again; adding the 12 item resolves it and bills only that item
         await json(await admin.patch(B(`/selections/${ds5}`), { data: { config: door5Cfg("12") } }));
         const refused12 = await refused(await admin.post(B(`/projects/${p5.project.id}/submit-design`), { data: {} }));

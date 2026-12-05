@@ -224,6 +224,7 @@ function doorConfig(overrides: Record<string, unknown> = {}): Record<string, unk
     rubber25mmCode: "RUBBER-001",
     frameBumperGasketCode: "FBG-001", frameBackGasketCode: "FBKG-001",
     leafGlassGasket1Code: "LGG1-001", leafGlassGasket2Code: "LGG2-001",
+    doorCloserCode: "DCLOSER-001", framedDoorSealCode: "FDSEAL-001",
     ...overrides,
   };
 }
@@ -1379,8 +1380,8 @@ describe("v6 fixture (Stage 40: doorCloser, framedDoorSeal, doorGlass, Glazed-17
   });
 
   // ─── Batch 2 AC1: doorCloser and framedDoorSeal billing (Q-D43) ─────────────
-  // Single door cell, plain-wall room. The hardcoded codes DOOR-CLOSER and FRAMED-DOOR-SEAL
-  // are not in inventory (throwaway config); rawLines are checked pre-resolve.
+  // Single door cell, plain-wall room. The codes come from the catalog params doorCloserCode and
+  // framedDoorSealCode (Q-D70); rawLines are checked pre-resolve, so no inventory is needed.
 
   function makeDoorCell(dCfg: Record<string, unknown>) {
     const doorDesign: unknown = {
@@ -1408,13 +1409,31 @@ describe("v6 fixture (Stage 40: doorCloser, framedDoorSeal, doorGlass, Glazed-17
     const seal = result.rawLines.filter((l) => l.formulaId === "framedDoorSeal");
     assert.equal(closer.length, 1, "doorCloser: expected 1 raw line for single leaf");
     assert.equal(closer[0].requirement, 1, "doorCloser: requirement must be 1 for single leaf");
-    assert.equal(closer[0].code, "DOOR-CLOSER", "doorCloser: code must be DOOR-CLOSER");
+    assert.equal(closer[0].code, "DCLOSER-001", "doorCloser: code must come from param.doorCloserCode");
     assert.equal(seal.length, 1, "framedDoorSeal: expected 1 raw line for single leaf");
     assert.equal(seal[0].requirement, 1, "framedDoorSeal: requirement must be 1 for single leaf");
-    assert.equal(seal[0].code, "FRAMED-DOOR-SEAL", "framedDoorSeal: code must be FRAMED-DOOR-SEAL");
+    assert.equal(seal[0].code, "FDSEAL-001", "framedDoorSeal: code must come from param.framedDoorSealCode");
     // dropSeal must NOT fire when hasLeaf=Yes
     const drop = result.rawLines.filter((l) => l.formulaId === "dropSeal");
     assert.equal(drop.length, 0, "dropSeal must not fire when hasLeaf=Yes");
+  });
+
+  test("Q-D70: a blank doorCloserCode or framedDoorSealCode gives MISSING_PARAM for that field and no line", () => {
+    const blank = (over: Record<string, unknown>) => makeDoorCell(doorConfig({
+      isDoubleLeaf: "No", handleCode: "", floorMachineCode: "", patchFittingCode: "",
+      dropSealCode: "", cornerConnBigLeafCode: "", cornerConnSmallLeafCode: "", ...over,
+    }));
+    const noCloser = blank({ doorCloserCode: "" });
+    assert.equal(noCloser.rawLines.filter((l) => l.formulaId === "doorCloser").length, 0);
+    assert.equal(noCloser.rawLines.filter((l) => l.formulaId === "framedDoorSeal").length, 1);
+    const missing = (r: ReturnType<typeof blank>, key: string) =>
+      r.collector.report().problems.filter((p) => p.kind === "MISSING_PARAM" && p.locus?.fieldKey === key);
+    assert.equal(missing(noCloser, "doorCloserCode").length, 1);
+    assert.equal(missing(noCloser, "framedDoorSealCode").length, 0);
+    const noSeal = blank({ framedDoorSealCode: "" });
+    assert.equal(noSeal.rawLines.filter((l) => l.formulaId === "framedDoorSeal").length, 0);
+    assert.equal(missing(noSeal, "framedDoorSealCode").length, 1);
+    assert.equal(missing(noSeal, "doorCloserCode").length, 0);
   });
 
   test("Batch 2 AC1: double leaf (hasLeaf=Yes, isDoubleLeaf=Yes) bills doorCloser=2 and framedDoorSeal=2", () => {

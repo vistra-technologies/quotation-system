@@ -66,6 +66,12 @@
         },
         {
           "key": "doorThickness"
+        },
+        {
+          "key": "doorCloserCode"
+        },
+        {
+          "key": "framedDoorSealCode"
         }
       ]
     },
@@ -261,7 +267,7 @@
       "grain": "CELL",
       "quantity": "param.isDoubleLeaf == 'Yes' ? 2 : 1",
       "condition": "param.hasLeaf == 'Yes'",
-      "materialCode": "DOOR-CLOSER"
+      "materialCode": "{param.doorCloserCode}"
     },
     {
       "id": "framedDoorSeal",
@@ -270,7 +276,7 @@
       "grain": "CELL",
       "quantity": "param.isDoubleLeaf == 'Yes' ? 2 : 1",
       "condition": "param.hasLeaf == 'Yes'",
-      "materialCode": "FRAMED-DOOR-SEAL"
+      "materialCode": "{param.framedDoorSealCode}"
     },
     {
       "id": "doorGlass",
