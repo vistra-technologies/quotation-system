@@ -115,9 +115,10 @@ test("missing items: toggle off changes nothing, toggle on deactivates only acti
   const onD = diffInventory(current, file, ctx, on);
   assert.deepEqual(onD.deactivated.map((m) => m.code), ["G2"]);
   assert.deepEqual(onD.writes.deactivate, [{ id: "id-G2", code: "G2" }]);
-  // the type-less group is only in play when the file has a type-less item
+  // Unassigned items are never deactivated, even when the file has a type-less row (Q-D88)
   const withNull = diffInventory(current, [...file, { code: "NEW", name: "n", measurementUnit: "m²" }], ctx, on);
-  assert.deepEqual(withNull.deactivated.map((m) => m.code), ["G2", "X1"]);
+  assert.deepEqual(withNull.deactivated.map((m) => m.code), ["G2"]);
+  assert.ok(!withNull.notInFile.some((m) => m.code === "X1"));
 });
 
 test("price keys are ignored and counted once per item", () => {
@@ -214,12 +215,14 @@ test("each S42a-10 field is flagged risky and none blocks", () => {
   assert.equal(toggled.riskyCount, 1);
 });
 
-test("hash is stable, and changes with the diff or the toggle", () => {
+test("hash is stable, the same for both switch values, and changes with the diff", () => {
   const current = [item({ code: "A" }), item({ code: "B" })];
   const fileA = [{ code: "A", name: "A2", measurementUnit: "m²", componentType: "GLASS" }];
   const h1 = hashDiff(diffInventory(current, fileA, ctx, off));
   assert.equal(h1, hashDiff(diffInventory(current, fileA, ctx, off)));
-  assert.notEqual(h1, hashDiff(diffInventory(current, fileA, ctx, on)));
+  assert.equal(h1, hashDiff(diffInventory(current, fileA, ctx, on)));
+  // a change to the not-in-file set changes it
+  assert.notEqual(h1, hashDiff(diffInventory([...current, item({ code: "C" })], fileA, ctx, on)));
   const fileB = [{ code: "A", name: "A3", measurementUnit: "m²", componentType: "GLASS" }];
   assert.notEqual(h1, hashDiff(diffInventory(current, fileB, ctx, off)));
   // an unrelated edit to an item the file does not touch does not change the hash

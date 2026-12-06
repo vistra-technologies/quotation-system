@@ -198,6 +198,7 @@ test.describe.serial("inventory import: preview, apply and the rules (org B)", (
     const gone = await createItem(orgB, run, { componentTypeId: typeA.id });
     const inactive = await createItem(orgB, run, { componentTypeId: typeA.id, active: false });
     const other = await createItem(orgB, run, { componentTypeId: typeB.id });
+    const unassigned = await createItem(orgB, run, { componentTypeId: null });
     for (const it of [a, gone, other]) await putPrices(orgB, run, it.id, "10.00");
 
     const before = await listItems(orgB, slug);
@@ -206,6 +207,7 @@ test.describe.serial("inventory import: preview, apply and the rules (org B)", (
     const f = file([
       { code: a.code, name: "A new", measurementUnit: "m²", perUnitQuantity: "3", componentType: typeA.code, partKey: "kind", attributes: { grade: "ID6" }, soldInWholePacks: false },
       { code: newCode, name: "Brand new", measurementUnit: "metres", componentType: typeA.code, prices: [{ currency: "INR", price: 999 }] },
+      { code: `${run.prefix}imp-unassigned-${tag()}`, name: "Unassigned new", measurementUnit: "pieces" },
     ]);
 
     // toggle off: nothing is deactivated
@@ -218,14 +220,14 @@ test.describe.serial("inventory import: preview, apply and the rules (org B)", (
 
     const pOn = await preview(orgB, slug, f, true);
     expect(pOn.deactivated.map((d) => d.code)).toEqual([gone.code]); // not the inactive item, not typeB's item
-    expect(pOn.hash).not.toBe(pOff.hash);
+    expect(pOn.hash).toBe(pOff.hash); // the switch is not part of the hash (Q-D88)
 
-    const res = await apply(orgB, slug, f, pOn.hash, true);
+    const res = await apply(orgB, slug, f, pOff.hash, true); // preview with the switch off, apply with it on
     expect(res.status(), await res.text()).toBe(200);
-    expect(await res.json()).toEqual({ created: 1, updated: 1, deactivated: 1, unchanged: 0 });
+    expect(await res.json()).toEqual({ created: 2, updated: 1, deactivated: 1, unchanged: 0 });
 
     const after = await listItems(orgB, slug);
-    expect(after.length).toBe(before.length + 1);
+    expect(after.length).toBe(before.length + 2);
     const byCode = new Map(after.map((i) => [i.code, i] as const));
     expect(byCode.get(a.code)).toMatchObject({ name: "A new", measurementUnit: "m²", soldInWholePacks: false, partKey: "kind", attributes: { grade: "ID6" } });
     expect(Number(byCode.get(a.code)!.perUnitQuantity)).toBe(3);
@@ -233,13 +235,14 @@ test.describe.serial("inventory import: preview, apply and the rules (org B)", (
     expect(byCode.get(gone.code)!.active).toBe(false);
     expect(byCode.get(inactive.code)!.active).toBe(false);
     expect(byCode.get(other.code)!.active).toBe(true);
+    expect(byCode.get(unassigned.code)!.active).toBe(true); // Unassigned never deactivated (Q-D88)
     // every pre-existing item id still exists; every price row is byte identical (id, price, updatedAt)
     for (const b of before) expect(byCode.has(b.code), b.code).toBe(true);
     expect(priceRows(after.filter((i) => i.code !== newCode))).toEqual(priceRows(before));
 
     // the same file again is an empty diff for the written rows
     const again = await preview(orgB, slug, f, false);
-    expect(again.counts).toMatchObject({ added: 0, changed: 0, unchanged: 2 });
+    expect(again.counts).toMatchObject({ added: 0, changed: 0, unchanged: 3 });
   });
 
   test("AC5: a stale preview is 409 IMPORT_STALE and writes nothing; a bad file, 2001 items and a body over 2 MB are 400", async ({ orgB, run }) => {

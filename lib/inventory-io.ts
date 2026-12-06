@@ -13,7 +13,7 @@
  */
 import { createHash } from "node:crypto";
 import { deepEqual, formatValue } from "@/lib/formula-set/diff";
-import { isMeasurementUnit, packLabel, unitSymbol } from "@/lib/units";
+import { isMeasurementUnit, MEASUREMENT_UNITS, packLabel, unitSymbol } from "@/lib/units";
 import { readMatchRows, validateMatchAttributes, type MatchRows } from "@/lib/inventory-matches";
 import type { FieldEntry } from "@/lib/types/field-entry";
 import type { FieldOptionsConfig } from "@/lib/types/field-options-config";
@@ -23,7 +23,7 @@ export const MAX_IMPORT_ITEMS = 2000;
 export const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 
 const PLAIN_DECIMAL = /^-?\d+(\.\d+)?$/;
-const UNIT_CHOICES = ["metres", "pieces", "m²", "mm", "ft", "ft²", "set", "roll"].join(", ");
+const UNIT_CHOICES = MEASUREMENT_UNITS.map((u) => u.value).join(", ");
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -78,7 +78,12 @@ export interface ParsedImportFile {
   items: unknown[];
 }
 
-export type ParseResult = { ok: true; file: ParsedImportFile } | { ok: false; error: string };
+export type ParseResult = { ok: true; file: ParsedImportFile } | { ok: false; error: string; code: string };
+
+/** Error code of a structurally bad file (not JSON, wrong shape, unsupported version, too many items). */
+export const IMPORT_BAD_FILE = "IMPORT_BAD_FILE";
+/** Error code of a body over the 2 MB cap. */
+export const IMPORT_TOO_LARGE = "IMPORT_TOO_LARGE";
 
 /** The full state to write for a new item (every key set). */
 export interface CreateWrite {
@@ -177,16 +182,16 @@ export function exportBody(items: CurrentItem[], types: ImportTypeInfo[], now: D
 /** Structural checks on the parsed file. Anything returned as `ok: false` is a 400. */
 export function parseImportFile(input: unknown): ParseResult {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    return { ok: false, error: "The file must be a JSON object with formatVersion and items" };
+    return { ok: false, error: "The file must be a JSON object with formatVersion and items", code: IMPORT_BAD_FILE };
   }
   const o = input as Record<string, unknown>;
-  if (o.formatVersion === undefined) return { ok: false, error: "The file has no formatVersion" };
+  if (o.formatVersion === undefined) return { ok: false, error: "The file has no formatVersion", code: IMPORT_BAD_FILE };
   if (o.formatVersion !== FORMAT_VERSION) {
-    return { ok: false, error: `formatVersion ${formatValue(o.formatVersion)} is not supported (expected ${FORMAT_VERSION})` };
+    return { ok: false, error: `formatVersion ${formatValue(o.formatVersion)} is not supported (expected ${FORMAT_VERSION})`, code: IMPORT_BAD_FILE };
   }
-  if (!Array.isArray(o.items)) return { ok: false, error: "items must be an array" };
+  if (!Array.isArray(o.items)) return { ok: false, error: "items must be an array", code: IMPORT_BAD_FILE };
   if (o.items.length > MAX_IMPORT_ITEMS) {
-    return { ok: false, error: `The file has ${o.items.length} items; the limit is ${MAX_IMPORT_ITEMS}` };
+    return { ok: false, error: `The file has ${o.items.length} items; the limit is ${MAX_IMPORT_ITEMS}`, code: IMPORT_BAD_FILE };
   }
   return {
     ok: true,
@@ -532,10 +537,11 @@ export function diffInventory(
   // Missing from the file: active items whose type group appears in the file (Q-D82). Never deletes.
   const notInFile: MissingRow[] = [];
   for (const c of current) {
-    if (!c.active || codesInFile.has(c.code)) continue;
+    // Unassigned items (no component type) are never deactivated by an import (Q-D88).
+    if (!c.active || codesInFile.has(c.code) || !c.componentTypeId) continue;
     const t = c.componentTypeId ? typeById.get(c.componentTypeId) : undefined;
-    const group = t?.code ?? null;
-    if (c.componentTypeId && !t) continue;
+    if (!t) continue;
+    const group = t.code;
     if (!typeGroupsInFile.has(group)) continue;
     notInFile.push({ code: c.code, name: c.name, componentTypeCode: group });
   }
@@ -573,15 +579,17 @@ function stable(v: unknown): string {
   return JSON.stringify(v) ?? "null";
 }
 
-/** sha256 of the effective writes (creates, update patches, deactivated codes) and the toggle. */
+/**
+ * sha256 of the state the file implies: creates, update patches and the sorted not-in-file codes. The switch is
+ * deliberately not part of it, so M1 can flip it locally after one preview and apply with the same hash (Q-D88).
+ */
 export function hashDiff(diff: DiffResult): string {
   const canonical = stable({
-    deactivateMissing: diff.deactivateMissing,
     creates: [...diff.writes.creates].sort((a, b) => (a.code < b.code ? -1 : 1)),
     updates: [...diff.writes.updates]
       .sort((a, b) => (a.code < b.code ? -1 : 1))
       .map((u) => ({ code: u.code, patch: u.patch })),
-    deactivate: diff.writes.deactivate.map((d) => d.code).sort(),
+    notInFile: diff.notInFile.map((d) => d.code).sort(),
   });
   return createHash("sha256").update(canonical).digest("hex");
 }

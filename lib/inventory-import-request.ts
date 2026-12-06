@@ -1,5 +1,5 @@
 import { apiBadRequest } from "@/lib/api-error";
-import { MAX_IMPORT_BYTES, parseImportFile, type ParsedImportFile } from "@/lib/inventory-io";
+import { IMPORT_BAD_FILE, IMPORT_TOO_LARGE, MAX_IMPORT_BYTES, parseImportFile, type ParsedImportFile } from "@/lib/inventory-io";
 import type { NextResponse } from "next/server";
 
 /**
@@ -31,7 +31,7 @@ async function readCapped(request: Request): Promise<string | null> {
 
 export async function readImportRequest(request: Request): Promise<ImportRequest> {
   const declared = Number(request.headers.get("content-length") ?? "0");
-  const tooLarge = () => ({ ok: false as const, response: apiBadRequest("The file is larger than 2 MB") });
+  const tooLarge = () => ({ ok: false as const, response: apiBadRequest("The file is larger than 2 MB", IMPORT_TOO_LARGE) });
   if (Number.isFinite(declared) && declared > MAX_IMPORT_BYTES) return tooLarge();
 
   const text = await readCapped(request);
@@ -41,14 +41,14 @@ export async function readImportRequest(request: Request): Promise<ImportRequest
   try {
     raw = JSON.parse(text);
   } catch {
-    return { ok: false, response: apiBadRequest("The file is not valid JSON") };
+    return { ok: false, response: apiBadRequest("The file is not valid JSON", IMPORT_BAD_FILE) };
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return { ok: false, response: apiBadRequest("Request body must be a JSON object") };
+    return { ok: false, response: apiBadRequest("Request body must be a JSON object", IMPORT_BAD_FILE) };
   }
   const b = raw as Record<string, unknown>;
   const parsed = parseImportFile(b.file);
-  if (!parsed.ok) return { ok: false, response: apiBadRequest(parsed.error) };
+  if (!parsed.ok) return { ok: false, response: apiBadRequest(parsed.error, parsed.code) };
   if (b.deactivateMissing !== undefined && typeof b.deactivateMissing !== "boolean") {
     return { ok: false, response: apiBadRequest("deactivateMissing must be a boolean") };
   }
