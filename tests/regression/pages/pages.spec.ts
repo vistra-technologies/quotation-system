@@ -22,7 +22,7 @@
  */
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
-import { test, expect, rawContext } from "../api/sa-helpers";
+import { test, expect, rawContext, SA, json } from "../api/sa-helpers";
 import { runPassword, signIn } from "../api/sign-in";
 import { coversPage } from "../fixtures/covers";
 import type { Role, RunState } from "../fixtures/run-state";
@@ -2760,5 +2760,231 @@ test.describe("Stage 40 B5: Summary items-changed notice", () => {
       await expect(o.page.locator('[data-testid="other-section"]').filter({ visible: true })).toBeVisible(); // the Other rows still show (read and edit are not QUOTE gated)
       await expect(o.page.getByTestId("items-changed-notice")).toHaveCount(0);
     });
+  });
+});
+
+// Stage 42a B2: Inventory page More menu, Export, Import dialog, Duplicate. Org B only (its own type and rgr- items; they
+// go with org B at teardown). No price is read or written by Import; the Duplicate test only reads one price row it made.
+test.describe("Stage 42a B2: Inventory export, import and duplicate (throwaway org B)", () => {
+  type OrgBItem = { id: string; code: string; name: string; active: boolean; measurementUnit: string; perUnitQuantity: string | number; attributes: Record<string, string>; prices: unknown[] };
+  async function newType(sa: import("../fixtures/clients").SaClient, run: RunState): Promise<{ id: string; code: string }> {
+    const cats = await json<{ categories: { id: string }[] }>(await sa.get(`${SA}/component-categories?orgId=${run.orgB.id}`));
+    const code = `RGRIO${tag()}`.toUpperCase();
+    const fieldsSchema = [{ key: "grade", label: "Grade", type: "field", required: false, basic: true }];
+    const ct = await json<{ componentType: { id: string } }>(
+      await sa.post(`${SA}/component-types`, { data: { orgId: run.orgB.id, code, name: `${run.prefix}io-type`, categoryId: cats.categories[0].id, fieldsSchema } }),
+      201,
+    );
+    return { id: ct.componentType.id, code };
+  }
+  const listB = async (orgB: import("../fixtures/clients").Guarded, run: RunState) =>
+    (await json<{ items: OrgBItem[] }>(await orgB.get(orgApi(run.orgB.slug, "/inventory")))).items;
+  const jsonFile = (name: string, body: unknown) => ({ name, mimeType: "application/json", buffer: Buffer.from(typeof body === "string" ? body : JSON.stringify(body)) });
+
+  test("UI AC1 + AC2 + AC4b: More menu, Export downloads a priceless file, the Import preview shows tabs and counts, the switch flips locally, risky flag keeps Apply enabled, Apply refreshes the list and toasts", async ({ browser, sa, orgB, run }) => {
+    test.setTimeout(240_000);
+    const B = (x: string) => orgApi(run.orgB.slug, x);
+    const type = await newType(sa, run);
+    const sfx = tag();
+    const mk = async (suffix: string) => {
+      const r = await orgB.post(B("/inventory"), { data: { code: `${run.prefix}io-${suffix}-${sfx}`, name: `${run.prefix}io ${suffix}`, measurementUnit: "pieces", componentTypeId: type.id, attributes: {} } });
+      return (await json<{ item: { id: string; code: string; name: string } }>(r, 201)).item;
+    };
+    const a = await mk("a"), b = await mk("b"), c = await mk("c"), d = await mk("d");
+    const eCode = `${run.prefix}io-e-${sfx}`;
+
+    await withPage({ browser, run }, "orgB-admin", undefined, async (o) => {
+      const page = o.page;
+      let previews = 0;
+      page.on("request", (r) => {
+        if (r.method() === "POST" && r.url().includes("/inventory/import/preview")) previews += 1;
+      });
+      await page.goto(orgUrl(run.orgB.slug, "/admin/inventory"));
+      const more = page.getByRole("button", { name: "More actions" });
+      await expect(more).toBeVisible();
+      await expect(more).toHaveAttribute("aria-haspopup", "menu");
+
+      // the menu: Export inventory and Import from file; Escape closes it and returns focus to the button
+      await more.click();
+      await expect(page.getByRole("menuitem")).toHaveText(["Export inventory", "Import from file"]);
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await expect(more).toBeFocused();
+
+      // Export: a file named inventory-<slug>-<date>.json with formatVersion and no price anywhere
+      await more.click();
+      const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", { name: "Export inventory" }).click()]);
+      expect(download.suggestedFilename()).toMatch(new RegExp(`^inventory-${run.orgB.slug}-\\d{4}-\\d{2}-\\d{2}\\.json$`));
+      const exported = JSON.parse(fs.readFileSync((await download.path())!, "utf8")) as { formatVersion: number; items: Array<{ code: string }> };
+      expect(exported.formatVersion).toBe(1);
+      expect(exported.items.map((i) => i.code)).toEqual(expect.arrayContaining([a.code, b.code, c.code, d.code]));
+      expect(JSON.stringify(exported)).not.toMatch(/price/i);
+
+      // Import: a for b renamed, c with a new unit (affects billing), e new, d left out
+      const fileItems = [
+        { ...exported.items.find((i) => i.code === a.code)! },
+        { ...exported.items.find((i) => i.code === b.code)!, name: `${run.prefix}io b renamed` },
+        { ...exported.items.find((i) => i.code === c.code)!, measurementUnit: "metres" },
+        { code: eCode, name: `${run.prefix}io e`, componentType: type.code, measurementUnit: "pieces" },
+      ];
+      await page.getByTestId("inventory-import-file").setInputFiles(jsonFile("inv.json", { formatVersion: 1, exportedAt: new Date().toISOString(), items: fileItems }));
+      const dlg = page.getByRole("dialog", { name: "Import inventory" });
+      await expect(dlg).toBeVisible();
+      await expect(dlg.getByTestId("import-file-name")).toHaveText("inv.json");
+      const tab = (n: RegExp) => dlg.getByRole("tab", { name: n });
+      await expect(tab(/^Added/)).toContainText("1");
+      await expect(tab(/^Changed/)).toBeVisible();
+      await expect(tab(/^Not in file/)).toContainText("1");
+      await expect(tab(/^Errors/)).toBeVisible();
+      await expect(dlg.getByLabel("1 affect billing")).toBeVisible();
+      const sw = dlg.getByRole("switch", { name: "Deactivate items not in the file" });
+      await expect(sw).toHaveAttribute("aria-checked", "false");
+      await expect(dlg.getByRole("button", { name: "Apply import" })).toBeEnabled();
+      // the Added tab lists e; the Changed tab lists b and c with the billing flag on c only
+      await expect(dlg.getByRole("row").filter({ hasText: eCode })).toBeVisible();
+      await tab(/^Changed/).click();
+      await expect(dlg.locator("tbody tr")).toHaveCount(2);
+      await expect(dlg.locator("tbody tr").filter({ hasText: c.code }).getByText("Affects billing")).toBeVisible();
+      await expect(dlg.locator("tbody tr").filter({ hasText: b.code }).getByText("Affects billing")).toHaveCount(0);
+      // d is listed under Not in file with no change while the switch is off; flipping it relabels the tab, no second preview
+      await tab(/^Not in file/).click();
+      await expect(dlg.locator("tbody tr").filter({ hasText: d.code })).toContainText("No change");
+      expect(previews).toBe(1);
+      await sw.click();
+      await expect(sw).toHaveAttribute("aria-checked", "true");
+      await expect(tab(/^Deactivated/)).toBeVisible();
+      await expect(dlg.locator("tbody tr").filter({ hasText: d.code })).toContainText("Inactive");
+      expect(previews).toBe(1);
+
+      // Apply: the dialog closes, the toast names the counts, the list refreshes
+      await dlg.getByRole("button", { name: "Apply import" }).click();
+      await expect(dlg).toHaveCount(0);
+      await expect(page.getByRole("status").filter({ hasText: "Import applied: 1 added, 2 changed, 1 deactivated" })).toBeVisible();
+      await expect(page.locator("tr[data-row-id]").filter({ hasText: eCode })).toBeVisible();
+    });
+    const after = await listB(orgB, run);
+    const by = (code: string) => after.find((i) => i.code === code)!;
+    expect(by(d.code).active).toBe(false); // deactivated, never deleted
+    expect(by(b.code).name).toBe(`${run.prefix}io b renamed`);
+    expect(by(c.code).measurementUnit).toBe("metres");
+    expect(by(eCode).prices).toEqual([]); // new items are unpriced
+    expect(by(a.code).active).toBe(true);
+  });
+
+  test("UI AC4b: one bad row shows every error and Apply stays disabled; a file that is not JSON, 2001 items and over 2 MB are refused with the right text; a stale preview asks to preview again", async ({ browser, sa, orgB, run }) => {
+    test.setTimeout(240_000);
+    const B = (x: string) => orgApi(run.orgB.slug, x);
+    const type = await newType(sa, run);
+    const sfx = tag();
+    const r = await orgB.post(B("/inventory"), { data: { code: `${run.prefix}st-a-${sfx}`, name: `${run.prefix}st a`, measurementUnit: "pieces", componentTypeId: type.id, attributes: {} } });
+    const a = (await json<{ item: { code: string } }>(r, 201)).item;
+
+    await withPage({ browser, run }, "orgB-admin", undefined, async (o) => {
+      const page = o.page;
+      let previews = 0;
+      page.on("request", (q) => {
+        if (q.method() === "POST" && q.url().includes("/inventory/import/preview")) previews += 1;
+      });
+      await page.goto(orgUrl(run.orgB.slug, "/admin/inventory"));
+      const input = page.getByTestId("inventory-import-file");
+      const dlg = page.getByRole("dialog", { name: "Import inventory" });
+      const close = async () => {
+        await page.keyboard.press("Escape");
+        await expect(dlg).toHaveCount(0);
+      };
+
+      // two bad rows: both listed, Apply disabled with its reason, no switch
+      await input.setInputFiles(jsonFile("bad.json", { formatVersion: 1, items: [{ code: `${run.prefix}st-x-${sfx}`, measurementUnit: "pieces" }, { code: `${run.prefix}st-y-${sfx}`, name: "y", measurementUnit: "banana" }] }));
+      await expect(dlg.getByRole("tab", { name: /^Errors/ })).toBeVisible();
+      await expect(dlg.locator("tbody tr")).toHaveCount(2);
+      await expect(dlg.getByText("Name is required.")).toBeVisible();
+      await expect(dlg.getByText("Fix 2 errors in the file to apply")).toBeVisible();
+      await expect(dlg.getByRole("button", { name: "Apply import" })).toBeDisabled();
+      await expect(dlg.getByRole("switch")).toHaveCount(0);
+      await close();
+
+      // not JSON: refused on the client, no request
+      const before = previews;
+      await input.setInputFiles(jsonFile("nope.json", "nope"));
+      await expect(dlg.getByText("This file is not an inventory export.")).toBeVisible();
+      await expect(dlg.getByRole("button", { name: "Choose another file" }).last()).toBeVisible();
+      expect(previews).toBe(before);
+      await close();
+
+      // 2001 items: the count text, never the 2 MB text
+      await input.setInputFiles(jsonFile("many.json", { formatVersion: 1, items: Array.from({ length: 2001 }, () => ({})) }));
+      await expect(dlg.getByText("It has 2,001 items. A file can hold up to 2,000 items.")).toBeVisible();
+      await expect(dlg.getByText("This file is larger than 2 MB.")).toHaveCount(0);
+      expect(previews).toBe(before);
+      await close();
+
+      // over 2 MB
+      await input.setInputFiles({ name: "big.json", mimeType: "application/json", buffer: Buffer.alloc(2 * 1024 * 1024 + 1, "a") });
+      await expect(dlg.getByText("This file is larger than 2 MB.")).toBeVisible();
+      expect(previews).toBe(before);
+      await close();
+
+      // stale: another item of the type appears after the preview, so the not-in-file list changed
+      await input.setInputFiles(jsonFile("ok.json", { formatVersion: 1, items: [{ code: a.code, name: `${run.prefix}st a2`, componentType: type.code, measurementUnit: "pieces" }] }));
+      await expect(dlg.getByRole("button", { name: "Apply import" })).toBeEnabled();
+      const late = await orgB.post(B("/inventory"), { data: { code: `${run.prefix}st-late-${sfx}`, name: `${run.prefix}st late`, measurementUnit: "pieces", componentTypeId: type.id, attributes: {} } });
+      await json(late, 201);
+      await dlg.getByRole("button", { name: "Apply import" }).click();
+      await expect(dlg.getByRole("alert")).toContainText("Your inventory changed after this preview. Preview again before you apply.");
+      await dlg.getByRole("button", { name: "Preview again" }).click();
+      await expect(dlg.getByRole("button", { name: "Apply import" })).toBeEnabled();
+      await dlg.getByRole("button", { name: "Apply import" }).click();
+      await expect(dlg).toHaveCount(0);
+    });
+    const after = await listB(orgB, run);
+    expect(after.find((i) => i.code === a.code)!.name).toBe(`${run.prefix}st a2`);
+  });
+
+  test("UI AC3: Duplicate opens a new item with every field copied except code and prices, a taken code is refused, a new code creates an unpriced item", async ({ browser, sa, orgB, run }) => {
+    test.setTimeout(180_000);
+    const B = (x: string) => orgApi(run.orgB.slug, x);
+    const type = await newType(sa, run);
+    const sfx = tag();
+    const src = (await json<{ item: OrgBItem }>(await orgB.post(B("/inventory"), {
+      data: { code: `${run.prefix}dup-${sfx}`, name: `${run.prefix}dup source`, measurementUnit: "m²", perUnitQuantity: 2.5, soldInWholePacks: false, componentTypeId: type.id, attributes: { grade: "X1" } },
+    }), 201)).item;
+    await json(await orgB.put(B(`/inventory/${src.id}/prices`), { data: { prices: [{ currency: "AED", price: "10.00", minPrice: "5.00", allowAbove: false }] } }));
+    const newCode = `${run.prefix}dup-new-${sfx}`;
+
+    await withPage({ browser, run }, "orgB-admin", undefined, async (o) => {
+      const page = o.page;
+      await page.goto(orgUrl(run.orgB.slug, "/admin/inventory"));
+      await page.locator("tr[data-row-id]").filter({ hasText: src.code }).click();
+      const drawer = page.getByRole("dialog");
+      await expect(drawer.getByTestId("price-row")).toHaveCount(1);
+      await drawer.getByRole("button", { name: "Duplicate" }).click();
+      await expect(drawer.getByText("New item", { exact: true })).toBeVisible();
+      await expect(drawer.getByText(`Copy of ${src.code}`)).toBeVisible();
+      const code = drawer.getByLabel(/^Code/);
+      await expect(code).toHaveValue("");
+      await expect(drawer.getByLabel(/^Name/)).toHaveValue(src.name);
+      await expect(drawer.getByLabel("Pack size")).toHaveValue("2.5");
+      await expect(drawer.getByLabel("Grade")).toHaveValue("X1");
+      await expect(drawer.getByTestId("price-edit-row")).toHaveCount(0);
+
+      // the original code is refused
+      await code.fill(src.code);
+      await drawer.getByRole("button", { name: "Create item" }).click();
+      await expect(drawer.getByText("This code is already in use.").first()).toBeVisible();
+
+      // a new code creates the item
+      await code.fill(newCode);
+      await drawer.getByRole("button", { name: "Create item" }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.getByRole("status").filter({ hasText: "Item added to inventory" })).toBeVisible();
+    });
+    const after = await listB(orgB, run);
+    const copy = after.find((i) => i.code === newCode)!;
+    expect(copy.name).toBe(src.name);
+    expect(copy.measurementUnit).toBe("m²");
+    expect(Number(copy.perUnitQuantity)).toBe(2.5);
+    expect(copy.attributes).toEqual({ grade: "X1" });
+    expect(copy.prices).toEqual([]);
+    expect(after.find((i) => i.code === src.code)!.prices).toHaveLength(1); // the original keeps its price
   });
 });

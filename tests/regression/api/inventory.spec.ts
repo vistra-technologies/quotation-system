@@ -570,6 +570,18 @@ test.describe("inventory: CRUD rules", () => {
     expect(codes).toEqual(["a", "b", "c"].map((s) => `${run.prefix}ord-${t}-${s}`));
   });
 
+  test("Stage 42a B2 (D1): the list carries formulaSet {name, version, exactKeys} of the org's active set, beside items", async ({ as, url }) => {
+    const body = await ok<{ items: Item[]; formulaSet: { name: string; version: number; exactKeys: Record<string, string[][]> } | null }>(await as.admin.get(url("/inventory")));
+    expect(Array.isArray(body.items)).toBe(true);
+    expect(body.formulaSet, "the Test Org has an assigned set").not.toBeNull();
+    expect(typeof body.formulaSet!.name).toBe("string");
+    expect(Number.isInteger(body.formulaSet!.version)).toBe(true);
+    for (const lists of Object.values(body.formulaSet!.exactKeys)) {
+      expect(Array.isArray(lists)).toBe(true);
+      for (const keys of lists) expect(keys.every((k) => typeof k === "string")).toBe(true);
+    }
+  });
+
   test("tenancy: org B cannot see, edit or delete a Test-Org item through its own slug, and vice versa", async ({ as, f, run, url, orgB }) => {
     const it = await f.inventoryItem();
     const before = (await ok<{ item: Item }>(await as.admin.get(url(`/inventory/${it.id}`)))).item;
