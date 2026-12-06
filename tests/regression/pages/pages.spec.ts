@@ -2844,7 +2844,7 @@ test.describe("Stage 42a B2: Inventory export, import and duplicate (throwaway o
       await expect(dlg.getByRole("row").filter({ hasText: eCode })).toBeVisible();
       await tab(/^Changed/).click();
       await expect(dlg.locator("tbody tr")).toHaveCount(2);
-      await expect(dlg.locator("tbody tr").filter({ hasText: c.code }).getByText("Affects billing")).toBeVisible();
+      await expect(dlg.locator("tbody tr").filter({ hasText: c.code }).getByText("Affects billing").first()).toBeVisible();
       await expect(dlg.locator("tbody tr").filter({ hasText: b.code }).getByText("Affects billing")).toHaveCount(0);
       // d is listed under Not in file with no change while the switch is off; flipping it relabels the tab, no second preview
       await tab(/^Not in file/).click();
@@ -2954,7 +2954,9 @@ test.describe("Stage 42a B2: Inventory export, import and duplicate (throwaway o
     await withPage({ browser, run }, "orgB-admin", undefined, async (o) => {
       const page = o.page;
       await page.goto(orgUrl(run.orgB.slug, "/admin/inventory"));
-      await page.locator("tr[data-row-id]").filter({ hasText: src.code }).click();
+      const srcRow = page.locator("tr[data-row-id]").filter({ hasText: src.code });
+      await expect(srcRow).toHaveCount(1);
+      await srcRow.click();
       const drawer = page.getByRole("dialog");
       await expect(drawer.getByTestId("price-row")).toHaveCount(1);
       await drawer.getByRole("button", { name: "Duplicate" }).click();
@@ -2964,7 +2966,7 @@ test.describe("Stage 42a B2: Inventory export, import and duplicate (throwaway o
       await expect(code).toHaveValue("");
       await expect(drawer.getByLabel(/^Name/)).toHaveValue(src.name);
       await expect(drawer.getByLabel("Pack size")).toHaveValue("2.5");
-      await expect(drawer.getByLabel("Grade")).toHaveValue("X1");
+      await expect(drawer.getByRole("textbox", { name: "Grade" })).toHaveValue("X1");
       await expect(drawer.getByTestId("price-edit-row")).toHaveCount(0);
 
       // the original code is refused
