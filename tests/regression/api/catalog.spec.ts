@@ -729,8 +729,8 @@ test.describe("catalog: create / edit / field values (throwaway org B)", () => {
     const ct = await mkBType({ run, orgB }, fields);
     const other = await mkBType({ run, orgB }, fields);
     const config: Config = {
-      grade: { options: ["G1", "G2"] },
-      size: { valueMap: { G1: ["S1"], G2: ["S2"] } },
+      grade: { options: ["G1", "G2", "G3"] },
+      size: { valueMap: { G1: ["S1"], G2: ["S2"], G3: ["S3"] } },
       hinge: { options: [] },
       plain: { options: [] },
     };
@@ -746,12 +746,12 @@ test.describe("catalog: create / edit / field values (throwaway org B)", () => {
     await mk(`${run.prefix}pk-ma-${sfx}`, { componentTypeId: ct.id, attributes: { grade: "G1", size: "S1" } });
     await mk(`${run.prefix}pk-mb-${sfx}`, { componentTypeId: ct.id, attributes: { grade: "G2", size: "S2" } });
     await mk(`${run.prefix}pk-mc-${sfx}`, { componentTypeId: ct.id, attributes: { grade: "G2", size: "S2" } });
-    await mk(`${run.prefix}pk-md-${sfx}`, { componentTypeId: ct.id, attributes: { grade: "G9", size: "S9" }, active: false });
+    await mk(`${run.prefix}pk-md-${sfx}`, { componentTypeId: ct.id, attributes: { grade: "G3", size: "S3" }, active: false });
 
     type Row = CT & { inventoryPicks: Record<string, string[]>; inventoryMatchRows: Array<{ active: boolean; rows: Record<string, string> }>; inventoryExactKeys: string[][] | null };
     const row = (await listTypesWithIssues(orgB, run.orgB.slug)).find((x) => x.id === ct.id) as Row;
     expect(row.inventoryPicks.hinge).toEqual([h1, h2].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })));
-    expect(row.inventoryPicks.grade).toEqual(["G1", "G2"]); // inactive G9 never offered
+    expect(row.inventoryPicks.grade).toEqual(["G1", "G2"]); // inactive G3 never offered
     expect(row.inventoryPicks.size).toEqual(["S1", "S2"]); // same list under every parent value (no filter)
     expect(row.inventoryPicks).not.toHaveProperty("plain"); // not inventory linked
     // distinct by active + rows: the two identical G2/S2 items are one entry

@@ -1591,15 +1591,15 @@ test.describe("Stage 35 B4: visibility UI (Configuration form, Catalog, SuperAdm
       // AC5: Add all adds only what is missing and shows the count
       await expect(k1.getByRole("button", { name: /^Add all/ })).toHaveText("Add all (2)");
       await k1.getByRole("button", { name: /^Add all/ }).click();
-      await expect(dlg.getByRole("button", { name: `Remove ${A2}` })).toHaveCount(1);
+      await expect(dlg.getByRole("button", { name: `Remove ${A2}`, exact: true })).toHaveCount(1);
       await expect(k1.getByRole("button", { name: `${A2}, added`, exact: true })).toBeDisabled();
       await expect(k1.getByRole("button", { name: "Add all", exact: true })).toBeDisabled();
 
       // G4 (Q-D89 default): a pick that differs from a typed code only in case is enabled, and replaces it in place
       await expect(k2.getByRole("button", { name: `Add ${PDL}`, exact: true })).toBeEnabled();
       await k2.getByRole("button", { name: `Add ${PDL}`, exact: true }).click();
-      await expect(dlg.getByRole("button", { name: `Remove ${typed}` })).toHaveCount(0); // no duplicate left behind
-      await expect(dlg.getByRole("button", { name: `Remove ${PDL}` })).toHaveCount(2); // K1 (Add all) and K2 (replaced)
+      await expect(dlg.getByRole("button", { name: `Remove ${typed}`, exact: true })).toHaveCount(0); // no duplicate left behind
+      await expect(dlg.getByRole("button", { name: `Remove ${PDL}`, exact: true })).toHaveCount(2); // K1 (Add all) and K2 (replaced)
       await expect(k2.getByRole("button", { name: `${PDL}, added`, exact: true })).toBeDisabled();
       await expect(badges).toHaveCount(0);
 
@@ -1641,6 +1641,7 @@ test.describe("Stage 35 B4: visibility UI (Configuration form, Catalog, SuperAdm
       await expect(panel.getByRole("combobox").filter({ hasText: "m²" })).toBeVisible();
       await expect(panel.getByRole("switch", { name: "Sold in whole packs" })).toHaveAttribute("aria-checked", "false");
       const name = `${run.prefix}cb-new-${tag()}`;
+      await panel.getByPlaceholder("e.g. GL-NT2-152").fill(`${run.prefix}cb-new-${tag()}`); // the combination quick add leaves Code free
       await panel.getByLabel("Name", { exact: false }).first().fill(name);
       await panel.getByRole("button", { name: "Create item" }).click();
       await expect(panel).toHaveCount(0);
