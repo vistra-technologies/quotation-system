@@ -345,6 +345,8 @@ export function QuotationPage(props: QuotationPageProps) {
       preparedBy: t("pdfPreparedBy"),
       company: t("pdfCompany"),
       endClient: t("pdfEndClient"),
+      mainContractor: t("pdfMainContractor"),
+      taxNo: t("pdfTaxNo"),
       item: t("pdfItem"),
       qty: t("pdfQty"),
       rate: (currency) => t("pdfRate", { currency }),

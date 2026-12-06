@@ -98,7 +98,7 @@ test("revision: max + 1, starting at 1", () => {
 const LABELS: QuotationPdfLabels = {
   title: "QUOTATION", preparedFor: "Prepared for", issued: (d) => `Issued ${d}`, validUntil: (d) => `Valid until ${d}`, bandProject: "Project",
   bandParties: "Parties", quotationNo: "No", projectName: "Name", projectNo: "No.", location: "Location", preparedBy: "Prepared by", company: "Company",
-  endClient: "End client", item: "Item", qty: "Qty", rate: (c) => `Rate ${c}`, amount: "Amount", packOf: (s, u) => `pack of ${s} ${u}`,
+  endClient: "End client", mainContractor: "Main Contractor", taxNo: "Tax No.", item: "Item", qty: "Qty", rate: (c) => `Rate ${c}`, amount: "Amount", packOf: (s, u) => `pack of ${s} ${u}`,
   packs: (n) => `${n} packs`, linesTotal: "Lines total", subtotal: "Subtotal", discount: (p) => (p ? `Discount ${p}%` : "Discount"),
   tax: (p) => `Tax ${p}%`, total: "Total", otherSectionTitle: "Other", footerPage: (p, t) => `${p}/${t}`,
 };
@@ -271,4 +271,46 @@ test("parity (Stage 41 Batch 4): the PDF built from a saved copy equals the PDF 
   const copyPdf = buildQuotationPdf(q, ctx, LABELS);
   // footerPage is a function (same LABELS instance); everything else is data and must be identical.
   assert.deepEqual({ ...copyPdf, footerPage: undefined }, { ...livePdf, footerPage: undefined });
+});
+
+// ─── Stage 42b B3: formatVersion 2 adds header.mainContractor; version 1 copies render exactly as before ─────────
+
+const MC = {
+  name: "Al Wasl", contactName: "Rahul", phone: "+971 4", email: "r@mc.example", addressLine1: "Office 1", addressLine2: null,
+  city: "Dubai", state: null, taxNumber: "100",
+};
+
+test("B3 (AC2): a new body is written as version 2 and carries the main contractor copy; the hash moves with it", () => {
+  const withMc = buildSnapshotBody({ view: view(), header: { ...HEADER, mainContractor: MC }, configSnapshot: CT as never, calcSummary: null });
+  assert.equal(SNAPSHOT_FORMAT_VERSION, 2);
+  assert.equal(withMc.formatVersion, 2);
+  assert.deepEqual(withMc.header.mainContractor, MC);
+  const other = buildSnapshotBody({ view: view(), header: { ...HEADER, mainContractor: { ...MC, phone: "other" } }, configSnapshot: CT as never, calcSummary: null });
+  assert.notEqual(contentHashOf(withMc), contentHashOf(other));
+});
+
+test("B3 (AC2): a stored version 1 body still reads and renders byte for byte as before (no Main Contractor row)", () => {
+  const v2 = JSON.parse(JSON.stringify(buildSnapshotBody({ view: view(), header: HEADER, configSnapshot: CT as never, calcSummary: SUMMARY })));
+  // exactly what Stage 41 wrote: version 1, header without the mainContractor key
+  const v1 = { ...v2, formatVersion: 1 };
+  delete v1.header.mainContractor;
+  assert.ok(!("mainContractor" in v1.header));
+  const body = readSnapshotBody(v1);
+  assert.equal(body.formatVersion, 1);
+  assert.deepEqual(body.header, HEADER);
+  const { q, ctx } = snapshotPdfArgs(body);
+  const modelV1 = buildQuotationPdf(q, ctx, LABELS);
+  // the same context as the version 1 code built it (no mainContractor property) gives the identical model
+  const { mainContractor: _dropped, ...legacyCtx } = ctx;
+  void _dropped;
+  assert.deepEqual(modelV1, buildQuotationPdf(q, legacyCtx, LABELS));
+  assert.deepEqual(modelV1.band[1].rows, [{ key: "Company", value: "Arcline" }]);
+  assert.equal(JSON.stringify(modelV1).includes("Main Contractor"), false);
+});
+
+test("B3: a version 2 body renders the Main Contractor row from the frozen header", () => {
+  const stored = JSON.parse(JSON.stringify(buildSnapshotBody({ view: view(), header: { ...HEADER, mainContractor: MC }, configSnapshot: CT as never, calcSummary: null })));
+  const { q, ctx } = snapshotPdfArgs(readSnapshotBody(stored));
+  const rows = buildQuotationPdf(q, ctx, LABELS).band[1].rows;
+  assert.deepEqual(rows[1], { key: "Main Contractor", value: "Al Wasl\nRahul\n+971 4\nr@mc.example\nOffice 1, Dubai\nTax No. 100" });
 });

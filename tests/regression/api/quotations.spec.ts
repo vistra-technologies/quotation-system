@@ -1831,7 +1831,7 @@ test.describe("quotation page Other editing (Stage 41 Batch 2)", () => {
 type SnapItem = { id: string; revision: number; quotationNumber: number; number: string; createdAt: string; createdByName: string; currency: string; grandTotal: string; validUntil: string };
 type SnapBody = {
   formatVersion: number;
-  header: { orgName: string; projectName: string; projectNumber: number; projectLocation: string | null; preparedBy: string | null; company: string | null; endClient: string | null };
+  header: { orgName: string; projectName: string; projectNumber: number; projectLocation: string | null; preparedBy: string | null; company: string | null; endClient: string | null; mainContractor?: Record<string, string | null> | null };
   quotation: { number: string; currency: string; lines: Array<Record<string, unknown>>; totals: Totals; extraCharges: { label: string; amount: string }[]; validUntil: string };
   componentTypes: { code: string; name: string }[];
   kpis: { glassM2: number; glassTypes: number; doors: number; doorTypes: number } | null;
@@ -1848,6 +1848,9 @@ test.describe("quotation history (Stage 41 Batch 3)", () => {
     const { restore } = await priceItems(as.admin, url, codes, "AED");
     try {
       const dist = as.distributor; // QUOTE only: D10, anyone who can open the quotation can export and read history
+      // Stage 42b B3 (Q-D84): the copy carries the project's main contractor details, captured at export time
+      const setMc = await as.admin.patch(url(`/projects/${projectId}`), { data: { mainContractorName: "MC Co", mainContractorPhone: "+971 4 000 0001", mainContractorCity: "Dubai", mainContractorTaxNumber: "TAX-1" } });
+      expect(setMc.status(), await setMc.text()).toBe(200);
       const q0 = await quotation(await as.admin.post(qUrl(url, projectId)), 201);
       const list = snapUrl(url, projectId);
       expect(await listSnaps(dist, list)).toEqual([]);
@@ -1861,7 +1864,8 @@ test.describe("quotation history (Stage 41 Batch 3)", () => {
       const s1 = (JSON.parse(raw1) as { snapshot: SnapFull }).snapshot;
       const me = await body<{ name: string; username: string }>(await dist.get(url("/me")), 200);
       expect(s1).toMatchObject({ revision: 1, number: q0.number, quotationNumber: q0.quotationNumber, currency: "AED", grandTotal: q0.totals.grandTotal, createdByName: me.name.trim() !== "" ? me.name : me.username });
-      expect(s1.body.formatVersion).toBe(1);
+      expect(s1.body.formatVersion).toBe(2); // Stage 42b B3: version 2 adds header.mainContractor
+      expect(s1.body.header.mainContractor).toMatchObject({ name: "MC Co", phone: "+971 4 000 0001", city: "Dubai", taxNumber: "TAX-1", contactName: null, email: null, addressLine1: null, state: null });
       expect(s1.body.header).toMatchObject({ projectNumber: expect.any(Number), projectLocation: "Dubai, UAE" });
       expect(s1.body.quotation).toMatchObject({ number: q0.number, currency: "AED", validUntil: q0.validUntil });
       expect(s1.body.quotation.lines).toHaveLength(q0.lines.length);
@@ -1899,11 +1903,14 @@ test.describe("quotation history (Stage 41 Batch 3)", () => {
 
       // D8: later project edits never change a copy; the edit itself is new content (header) so the next export is revision 3
       const renamed = `${run.prefix}Renamed ${Date.now() % 100000}`;
-      const edit = await as.admin.patch(url(`/projects/${projectId}`), { data: { name: renamed } });
+      const edit = await as.admin.patch(url(`/projects/${projectId}`), { data: { name: renamed, mainContractorPhone: "+971 4 000 0002" } });
       expect(edit.status(), await edit.text()).toBe(200);
       expect((await body<{ snapshot: SnapFull }>(await dist.get(snapUrl(url, projectId, "/1")), 200)).snapshot.body.header.projectName).not.toBe(renamed);
       const s3 = (await body<{ snapshot: SnapFull }>(await dist.post(list), 201)).snapshot;
       expect([s3.revision, s3.body.header.projectName]).toEqual([3, renamed]);
+      // the copy keeps the main contractor it was exported with; the new one has the edited phone (never read live)
+      expect((await body<{ snapshot: SnapFull }>(await dist.get(snapUrl(url, projectId, "/1")), 200)).snapshot.body.header.mainContractor?.phone).toBe("+971 4 000 0001");
+      expect(s3.body.header.mainContractor?.phone).toBe("+971 4 000 0002");
 
       // unknown and malformed revisions: 404
       for (const rev of ["4", "0", "-1", "1.5", "abc", "99999999999"]) {

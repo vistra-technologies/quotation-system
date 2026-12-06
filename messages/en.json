@@ -667,6 +667,8 @@
     "pdfPreparedBy": "Prepared by",
     "pdfCompany": "Company",
     "pdfEndClient": "End Client",
+    "pdfMainContractor": "Main Contractor",
+    "pdfTaxNo": "Tax No.",
     "pdfItem": "Item / Code",
     "pdfQty": "Qty",
     "pdfRate": "Rate ({currency})",

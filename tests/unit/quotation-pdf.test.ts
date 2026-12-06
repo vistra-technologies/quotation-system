@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildQuotationPdf, type QuotationPdfContext, type QuotationPdfLabels } from "../../lib/quotation/pdf-model";
+import { buildQuotationPdf, mainContractorBlock, type MainContractorBlock, type QuotationPdfContext, type QuotationPdfLabels } from "../../lib/quotation/pdf-model";
 import { renderQuotationPdf } from "../../lib/quotation/pdf";
 import type { QuotationDto } from "../../lib/quotation/present";
 
@@ -22,6 +22,8 @@ const LABELS: QuotationPdfLabels = {
   preparedBy: "Prepared by",
   company: "Company",
   endClient: "End Client",
+  mainContractor: "Main Contractor",
+  taxNo: "Tax No.",
   item: "Item / Code",
   qty: "Qty",
   rate: (c) => `Rate (${c})`,
@@ -139,4 +141,46 @@ test("pdf: every page footer reads only the number and 'Page X of Y'; no terms l
   assert.deepEqual(footers, Array.from({ length: pages }, (_, i) => [i + 1, pages]));
   assert.equal([...text.matchAll(/\(QT-2026-0187\) Tj/g)].length >= pages, true);
   assert.ok(!/terms|valid for|subject to/i.test(text.replace(/Valid until/g, "")));
+});
+
+// ─── Stage 42b B3 (M5 option C, Q-D84, Q-D92): the Main Contractor row of the parties band ───────────────────────
+
+const MC_FULL: MainContractorBlock = {
+  name: "Al Wasl Contracting LLC", contactName: "Rahul Menon", phone: "+971 4 285 1234", email: "rahul.menon@alwaslcontracting.ae",
+  addressLine1: "Office 1402, Bay Square Building 3", addressLine2: null, city: "Business Bay", state: "Dubai", taxNumber: "100234567800003",
+};
+const NO_MC: MainContractorBlock = {
+  name: null, contactName: null, phone: null, email: null, addressLine1: null, addressLine2: null, city: null, state: null, taxNumber: null,
+};
+
+test("main contractor (AC1, AC5): all fields print as one row, one line each, in the fixed order, no labels but the tax prefix", () => {
+  const m = buildQuotationPdf(quotation([line(1)]), { ...CTX, mainContractor: MC_FULL }, LABELS);
+  assert.deepEqual(m.band[1].rows.map((r) => r.key), ["Company", "End Client", "Main Contractor"]);
+  assert.deepEqual(m.band[1].rows[2].value.split("\n"), [
+    "Al Wasl Contracting LLC", "Rahul Menon", "+971 4 285 1234", "rahul.menon@alwaslcontracting.ae",
+    "Office 1402, Bay Square Building 3, Business Bay, Dubai", "Tax No. 100234567800003",
+  ]);
+});
+
+test("main contractor (AC5): an empty field adds no line; address parts skip blanks; a name-only contractor is a one-line block", () => {
+  assert.equal(mainContractorBlock({ ...NO_MC, phone: "123", city: "Pune", addressLine2: "  ", state: "MH" }, "Tax No."), "123\nPune, MH");
+  assert.equal(mainContractorBlock({ ...NO_MC, name: "Al Wasl" }, "Tax No."), "Al Wasl");
+  const m = buildQuotationPdf(quotation([line(1)]), { ...CTX, mainContractor: { ...NO_MC, name: "Al Wasl" } }, LABELS);
+  assert.equal(m.band[1].rows[2].value, "Al Wasl");
+});
+
+test("main contractor (AC1): no fields, null or absent means no row at all (S42b-6)", () => {
+  for (const mc of [NO_MC, null, undefined]) {
+    const m = buildQuotationPdf(quotation([line(1)]), { ...CTX, mainContractor: mc }, LABELS);
+    assert.deepEqual(m.band[1].rows.map((r) => r.key), ["Company", "End Client"]);
+  }
+  // only a main contractor and no company or end client still draws the Parties column
+  const only = buildQuotationPdf(quotation([line(1)]), { ...CTX, company: null, endClient: null, mainContractor: MC_FULL }, LABELS);
+  assert.deepEqual(only.band[1].rows.map((r) => r.key), ["Main Contractor"]);
+});
+
+test("main contractor (AC4): the new labels and typed values carry no U+2013 / U+2014", () => {
+  assert.ok(!/[–—]/.test(`${LABELS.mainContractor}${LABELS.taxNo}`));
+  const m = buildQuotationPdf(quotation([line(1)]), { ...CTX, mainContractor: { ...NO_MC, name: "A — B", taxNumber: "1–2" } }, LABELS);
+  assert.ok(!/[–—]/.test(JSON.stringify(m)));
 });

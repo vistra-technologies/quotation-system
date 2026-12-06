@@ -10,11 +10,12 @@
  */
 import type { ConfigSnapshot } from "@/lib/config-snapshot";
 import { kpisOf, type Kpis } from "./present";
-import type { PdfQuotation, QuotationPdfContext } from "./pdf-model";
+import type { MainContractorBlock, PdfQuotation, QuotationPdfContext } from "./pdf-model";
 import type { QuotationView } from "./view";
 import type { Summary } from "@/lib/summary/types";
 
-export const SNAPSHOT_FORMAT_VERSION = 1;
+/** 1: Stage 41. 2: Stage 42b B3 adds `header.mainContractor` (the project copy at export time). */
+export const SNAPSHOT_FORMAT_VERSION = 2;
 
 /** The header fields of the PDF band (D8): later project edits never change a saved copy. */
 export interface SnapshotHeader {
@@ -25,6 +26,8 @@ export interface SnapshotHeader {
   preparedBy: string | null;
   company: string | null;
   endClient: string | null;
+  /** Version 2 and later (always present then); absent on a version 1 copy, which renders without the row. */
+  mainContractor?: MainContractorBlock | null;
 }
 
 export interface SnapshotBody {
@@ -105,7 +108,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 
 /**
  * The read path: accepts a stored body of any `formatVersion` this code knows and returns the current shape. Version 1
- * is the only one written so far; a key a later writer made optional is defaulted here. An unknown (newer) version, or a
+ * 1 (no `header.mainContractor`) and 2 are accepted unchanged; a key a later writer made optional is defaulted here. An unknown (newer) version, or a
  * body that is not an object of the expected shape, throws `SnapshotFormatError` (the caller shows an error, not a crash).
  */
 export function readSnapshotBody(raw: unknown): SnapshotBody {
@@ -138,6 +141,7 @@ export function snapshotPdfArgs(body: SnapshotBody): { q: PdfQuotation; ctx: Quo
       preparedBy: h.preparedBy,
       company: h.company,
       endClient: h.endClient,
+      mainContractor: h.mainContractor ?? null,
       // sectionsOf reads only `componentTypes[].code` and `.name`; the rest of a live snapshot is not needed for a frozen copy.
       snapshot: {
         takenAt: "",

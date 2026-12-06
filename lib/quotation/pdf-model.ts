@@ -28,6 +28,10 @@ export interface QuotationPdfLabels {
   preparedBy: string;
   company: string;
   endClient: string;
+  /** The Main Contractor row key (Stage 42b B3, M5 option C). */
+  mainContractor: string;
+  /** Prefix of the tax line inside the Main Contractor block, e.g. "Tax No.". */
+  taxNo: string;
   item: string;
   qty: string;
   rate: (currency: string) => string;
@@ -45,6 +49,35 @@ export interface QuotationPdfLabels {
   footerPage: (page: number, total: number) => string;
 }
 
+/** The main contractor copy held on the project (Q-D84), frozen into a version 2 snapshot header. */
+export interface MainContractorBlock {
+  name: string | null;
+  contactName: string | null;
+  phone: string | null;
+  email: string | null;
+  addressLine1: string | null;
+  addressLine2: string | null;
+  city: string | null;
+  state: string | null;
+  taxNumber: string | null;
+}
+
+/**
+ * The text of the Main Contractor row (M5 option C): one line per filled field in the fixed order name, contact, phone,
+ * email, address (line 1, line 2, city, state joined by commas), tax ("Tax No. 123"). No labels; empty fields add no
+ * line. Returns "" when nothing is filled, so the row is dropped by the band.
+ */
+export function mainContractorBlock(mc: MainContractorBlock | null | undefined, taxLabel: string): string {
+  if (!mc) return "";
+  const t = (v: string | null) => (v && v.trim() !== "" ? v.trim() : "");
+  const address = [mc.addressLine1, mc.addressLine2, mc.city, mc.state].map(t).filter(Boolean).join(", ");
+  const tax = t(mc.taxNumber);
+  return [t(mc.name), t(mc.contactName), t(mc.phone), t(mc.email), address, tax ? `${taxLabel} ${tax}` : ""]
+    .filter(Boolean)
+    .map(clean)
+    .join("\n");
+}
+
 export interface QuotationPdfContext {
   orgName: string;
   projectName: string;
@@ -53,6 +86,8 @@ export interface QuotationPdfContext {
   preparedBy: string | null;
   company: string | null;
   endClient: string | null;
+  /** Absent on a version 1 copy: the row is simply not drawn. */
+  mainContractor?: MainContractorBlock | null;
   snapshot: ConfigSnapshot | null;
 }
 
@@ -147,7 +182,11 @@ export function buildQuotationPdf(q: PdfQuotation, ctx: QuotationPdfContext, lab
         [labels.preparedBy, ctx.preparedBy],
       ]),
     },
-    { heading: labels.bandParties, rows: rowsOf([[labels.company, ctx.company], [labels.endClient, ctx.endClient]]) },
+    { heading: labels.bandParties, rows: rowsOf([
+      [labels.company, ctx.company],
+      [labels.endClient, ctx.endClient],
+      [labels.mainContractor, mainContractorBlock(ctx.mainContractor, labels.taxNo)],
+    ]) },
   ].filter((c) => c.rows.length > 0);
 
   const t = q.totals;
