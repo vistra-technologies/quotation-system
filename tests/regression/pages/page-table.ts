@@ -85,7 +85,7 @@ export const PAGES: PageRow[] = [
   { path: "/[orgSlug]/admin/users/[userId]", access: { permission: "MANAGE_USERS" }, expectsText: /User Detail/ },
   { path: "/[orgSlug]/admin/external-companies", access: { permission: "MANAGE_USERS" }, expectsText: /External Companies/ },
   { path: "/[orgSlug]/admin/external-companies/new", access: { permission: "MANAGE_USERS" }, expectsText: /Create External Company/ },
-  { path: "/[orgSlug]/admin/external-companies/[companyId]", access: { permission: "MANAGE_USERS" }, expectsText: /Edit External Company/ },
+  { path: "/[orgSlug]/admin/external-companies/[companyId]", access: { permission: "MANAGE_USERS" }, expectsText: /Contact and Billing/, primary: { role: "button", name: /^Edit$/ } },
 
   // ── SuperAdmin console ────────────────────────────────────────────────────
   { path: "/controls", access: "public", expectsText: SA_LOGIN_TEXT, landsOn: { anon: "/controls/login", signedIn: "/controls/orgs", signedInText: /Organizations/ } },

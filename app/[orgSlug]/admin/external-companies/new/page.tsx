@@ -1,6 +1,4 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getTranslations } from "next-intl/server";
 import { internalFetch } from "@/lib/internal-fetch";
 import { orgHref } from "@/lib/orgHref";
 import { CreateExternalCompanyForm } from "./create-external-company-form";
@@ -16,6 +14,7 @@ export const dynamic = "force-dynamic";
  *
  * Stage 12 Batch 6: switched from requireSession/requirePermissionFor to
  * internalFetch against /api/v1/orgs/[orgSlug]/me for MANAGE_USERS check.
+ * Stage 42b B1 (mockup M3, Q-D90): the helper subtitle is gone; the form owns the heading.
  */
 export default async function NewExternalCompanyPage({
   params,
@@ -34,27 +33,10 @@ export default async function NewExternalCompanyPage({
     redirect(await orgHref(orgSlug, "/dashboard"));
   }
 
-  const t = await getTranslations("externalCompanies");
-
   return (
-    <div className="mx-auto max-w-lg">
-      <Link
-        href={`${base}/admin/external-companies`}
-        className="mb-4 inline-flex items-center gap-1.5 text-sm font-semibold text-text-muted hover:text-text-heading"
-      >
-        {t("backToList")}
-      </Link>
-
-      <h1 className="mt-2 text-2xl font-bold text-text-heading">
-        {t("createPageTitle")}
-      </h1>
-      <p className="mt-1 text-sm text-text-muted">
-        {t("createPageSubtitle")}
-      </p>
-
-      <div className="mt-6 rounded-md border border-border bg-bg-card p-6 shadow-card">
-        <CreateExternalCompanyForm orgSlug={orgSlug} />
-      </div>
-    </div>
+    <CreateExternalCompanyForm
+      orgSlug={orgSlug}
+      backHref={`${base}/admin/external-companies`}
+    />
   );
 }

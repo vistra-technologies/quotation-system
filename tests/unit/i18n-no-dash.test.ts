@@ -63,3 +63,12 @@ test("no U+2013 / U+2014 in the quotation page sources or the PDF modules", () =
   const hits = files.filter((f) => DASH.test(readFileSync(path.join(root, f), "utf8")));
   assert.deepEqual(hits, []);
 });
+
+test("Stage 42b B1: no U+2013 / U+2014 in any externalCompanies string, and empty values read 'Not set'", () => {
+  const scanned = strings(messages.externalCompanies, "externalCompanies");
+  assert.ok(scanned.length > 40, "the scan found the namespace");
+  assert.deepEqual(scanned.filter(([, v]) => DASH.test(v)).map(([k]) => k), []);
+  assert.equal(messages.externalCompanies.notSet, "Not set");
+  assert.equal(messages.externalCompanies.editAction, "View details");
+  assert.equal(messages.externalCompanies.sectionDetails, "Contact and Billing");
+});

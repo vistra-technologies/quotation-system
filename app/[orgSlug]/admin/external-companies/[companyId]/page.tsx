@@ -1,33 +1,33 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { notFound } from "next/navigation";
-import { getTranslations } from "next-intl/server";
 import { internalFetch } from "@/lib/internal-fetch";
 import { orgHref } from "@/lib/orgHref";
 import { EditExternalCompanyForm } from "./edit-external-company-form";
+import { toDetailValues, type DetailKey } from "../_company-ui";
 
 // Always render live — reads session cookie and DB.
 export const dynamic = "force-dynamic";
 
 // ─── API response types ──────────────────────────────────────────────────────
 
-interface CompanyDetail {
+type CompanyDetail = {
   id: string;
   name: string;
   type: string;
   country: string;
   defaultCurrency: string;
-}
+} & Record<DetailKey, string | null>;
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
 /**
- * Edit-external-company page (Server Component shell).
+ * External company detail page (Server Component shell).
  *
- * Gates on MANAGE_USERS; fetches the existing company data to pre-fill
- * the form; delegates the interactive form to EditExternalCompanyForm.
+ * Gates on MANAGE_USERS; fetches the company with its 8 contact and billing details and delegates the
+ * interactive page (read-only first, two sections each with its own Edit) to EditExternalCompanyForm.
  *
- * Stage 13 Batch 2.
+ * Stage 13 Batch 2. Stage 42b B1 (mockup M3, Q-D90): read-only first; the heading is the company name and the
+ * two helper subtitles are gone.
  */
 export default async function EditExternalCompanyPage({
   params,
@@ -37,10 +37,9 @@ export default async function EditExternalCompanyPage({
   const { orgSlug, companyId } = await params;
   const base = await orgHref(orgSlug, "");
 
-  const [meRes, companyRes, t] = await Promise.all([
+  const [meRes, companyRes] = await Promise.all([
     internalFetch(`/api/v1/orgs/${orgSlug}/me`),
     internalFetch(`/api/v1/orgs/${orgSlug}/external-companies/${companyId}`),
-    getTranslations("externalCompanies"),
   ]);
 
   if (meRes.status === 401 || companyRes.status === 401) {
@@ -64,31 +63,17 @@ export default async function EditExternalCompanyPage({
   const { company } = (await companyRes.json()) as { company: CompanyDetail };
 
   return (
-    <div className="mx-auto max-w-lg">
-      <Link
-        href={`${base}/admin/external-companies`}
-        className="mb-4 inline-flex items-center gap-1.5 text-sm font-semibold text-text-muted hover:text-text-heading"
-      >
-        {t("backToList")}
-      </Link>
-
-      <h1 className="mt-2 text-2xl font-bold text-text-heading">
-        {t("editPageTitle")}
-      </h1>
-      <p className="mt-1 text-sm text-text-muted">
-        {t("editPageSubtitle")}
-      </p>
-
-      <div className="mt-6 rounded-md border border-border bg-bg-card p-6 shadow-card">
-        <EditExternalCompanyForm
-          orgSlug={orgSlug}
-          companyId={companyId}
-          initialName={company.name}
-          initialType={company.type}
-          initialCountry={company.country}
-          initialDefaultCurrency={company.defaultCurrency}
-        />
-      </div>
-    </div>
+    <EditExternalCompanyForm
+      orgSlug={orgSlug}
+      companyId={companyId}
+      backHref={`${base}/admin/external-companies`}
+      initialBase={{
+        name: company.name,
+        type: company.type,
+        country: company.country,
+        defaultCurrency: company.defaultCurrency,
+      }}
+      initialDetails={toDetailValues(company)}
+    />
   );
 }

@@ -3140,3 +3140,125 @@ test.describe("Stage 42a B2: Inventory export, import and duplicate (throwaway o
     expect(after.find((i) => i.code === src.code)!.prices).toHaveLength(1); // the original keeps its price
   });
 });
+
+// Stage 42b B1 (mockup M3 option A, Q-D90) - the external company detail page (read-only first, two sections each with
+// its own Edit) and the create page's optional details. Everything runs in throwaway org B (deleted with it); the Test
+// Org is not touched.
+test.describe("Stage 42b B1: external company detail and create pages, throwaway org B", () => {
+  test("UI AC1, AC2, AC4, AC5: list label View details, read-only first with Not set, (i) tip, sections edit independently, email check on blur then live, save stays on the page with a toast, create with partial details", async ({ browser, run, orgB }) => {
+    test.setTimeout(150_000);
+    const B = (p: string) => orgApi(run.orgB.slug, p);
+    const coName = `${run.prefix}b1-co-${tag()}`;
+    await ok(await orgB.post(B("/external-companies"), { data: { name: coName, type: "DISTRIBUTOR", country: "UAE", defaultCurrency: "AED" } }), 201);
+    const find = async (name: string) =>
+      (await ok<{ companies: { id: string; name: string }[] }>(await orgB.get(B("/external-companies")))).companies.find((c) => c.name === name);
+    const co = (await find(coName))!;
+
+    await withPage({ browser, run }, "orgB-admin", undefined, async (o) => {
+      const page = o.page;
+      const details = page.locator('section[aria-labelledby="sec-details"]');
+      const company = page.locator('section[aria-labelledby="sec-company"]');
+
+      // list row action is labelled View details and opens the page
+      await page.goto(orgUrl(run.orgB.slug, "/admin/external-companies"));
+      await page.getByRole("row").filter({ hasText: coName }).getByRole("link", { name: "View details" }).click();
+      await expect(page.getByRole("heading", { level: 1, name: coName })).toBeVisible();
+      const detailUrl = page.url();
+      expect(detailUrl).toContain(co.id);
+
+      // read-only first: two sections, two Edit buttons, no helper subtitle, every empty detail reads Not set
+      await expect(page.getByRole("heading", { level: 2, name: "Company" })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 2, name: "Contact and Billing" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Edit", exact: true })).toHaveCount(2);
+      await expect(page.getByText("Update the details for this external company.")).toHaveCount(0);
+      for (const k of ["contactName", "phone", "email", "taxNumber", "addressLine1", "addressLine2", "city", "state"]) {
+        await expect(page.getByTestId(`detail-${k}`)).toHaveText("Not set");
+      }
+      await expect(page.getByTestId("company-name")).toHaveText(coName);
+
+      // the Tax Number (i) tip
+      await page.getByLabel("About Tax Number").hover();
+      await expect(page.getByRole("tooltip").filter({ hasText: "GST number in India, TRN in the UAE." })).toBeVisible();
+
+      // edit details: the other section's Edit is disabled, Save disabled until a change
+      await details.getByRole("button", { name: "Edit" }).click();
+      await expect(company.getByRole("button", { name: "Edit" })).toBeDisabled();
+      const save = details.getByRole("button", { name: "Save", exact: true });
+      await expect(save).toBeDisabled();
+      await expect(page.locator("#f-contactName")).toBeFocused();
+      await page.locator("#f-contactName").fill("Rgr Contact");
+      await expect(save).toBeEnabled();
+
+      // AC5: no error while typing before the first blur; on leaving the field it appears, then it tracks typing
+      await page.locator("#f-email").fill("rgr.bad email");
+      await expect(page.getByText("Enter a valid email address.")).toHaveCount(0);
+      await page.locator("#f-phone").click();
+      await expect(page.getByText("Enter a valid email address.")).toBeVisible();
+      await expect(save).toBeDisabled();
+      await page.locator("#f-email").fill("rgr@example");
+      await expect(page.getByText("Enter a valid email address.")).toBeVisible();
+      await page.locator("#f-email").fill("rgr@example.com");
+      await expect(page.getByText("Enter a valid email address.")).toHaveCount(0);
+      await expect(save).toBeEnabled();
+
+      // AC4: Save stays on the page, back to view mode, with a toast and the saved values
+      await page.locator("#f-city").fill("Dubai");
+      await save.click();
+      await expect(page.getByRole("status").filter({ hasText: "Company saved" })).toBeVisible();
+      expect(page.url()).toBe(detailUrl);
+      await expect(page.getByTestId("detail-contactName")).toHaveText("Rgr Contact");
+      await expect(page.getByTestId("detail-email")).toHaveText("rgr@example.com");
+      await expect(page.getByTestId("detail-city")).toHaveText("Dubai");
+      await expect(page.getByTestId("detail-phone")).toHaveText("Not set");
+      await expect(page.getByRole("button", { name: "Edit", exact: true })).toHaveCount(2);
+
+      // the Company section saves on its own and leaves the details alone
+      await company.getByRole("button", { name: "Edit" }).click();
+      await expect(details.getByRole("button", { name: "Edit" })).toBeDisabled();
+      const newName = `${coName}-x`;
+      await page.locator("#f-name").fill(newName);
+      await company.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Company saved" })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1, name: newName })).toBeVisible();
+      await expect(page.getByTestId("detail-email")).toHaveText("rgr@example.com");
+
+      // Cancel discards
+      await details.getByRole("button", { name: "Edit" }).click();
+      await page.locator("#f-contactName").fill("Discarded");
+      await details.getByRole("button", { name: "Cancel" }).click();
+      await expect(page.getByTestId("detail-contactName")).toHaveText("Rgr Contact");
+
+      // AC2: create with the details only partly filled; back on the list afterwards
+      const createdName = `${run.prefix}b1-new-${tag()}`;
+      await page.goto(orgUrl(run.orgB.slug, "/admin/external-companies/new"));
+      await expect(page.getByRole("heading", { level: 1, name: "Create External Company" })).toBeVisible();
+      await page.locator("#f-name").fill(createdName);
+      await page.locator("#f-contactName").fill("New Contact");
+      await page.locator("#f-phone").fill("+971 4 555 0100");
+      await page.getByRole("button", { name: "Create Company" }).click();
+      await expect(page).toHaveURL(/\/admin\/external-companies\/?$/);
+      await expect(page.getByRole("row").filter({ hasText: createdName })).toBeVisible();
+
+      // the create page's email check
+      await page.goto(orgUrl(run.orgB.slug, "/admin/external-companies/new"));
+      await page.locator("#f-name").fill(`${run.prefix}b1-bad-${tag()}`);
+      await page.locator("#f-email").fill("not an email");
+      await page.locator("#f-phone").click();
+      await expect(page.getByText("Enter a valid email address.")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Create Company" })).toBeDisabled();
+    });
+
+    // persisted (read back through the API, the page's own source)
+    const saved = await ok<{ company: Record<string, string | null> }>(await orgB.get(B(`/external-companies/${co.id}`)));
+    expect(saved.company.name).toBe(`${coName}-x`);
+    expect(saved.company.contactName).toBe("Rgr Contact");
+    expect(saved.company.email).toBe("rgr@example.com");
+    expect(saved.company.city).toBe("Dubai");
+    expect(saved.company.phone).toBeNull();
+    const createdRow = (await ok<{ companies: { id: string; name: string }[] }>(await orgB.get(B("/external-companies")))).companies.find((c) => c.name.includes("b1-new-"))!;
+    const created = await ok<{ company: Record<string, string | null> }>(await orgB.get(B(`/external-companies/${createdRow.id}`)));
+    expect(created.company.contactName).toBe("New Contact");
+    expect(created.company.phone).toBe("+971 4 555 0100");
+    expect(created.company.email).toBeNull();
+  });
+});

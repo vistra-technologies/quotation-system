@@ -1,146 +1,256 @@
 "use client";
 
-import { useActionState } from "react";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { LoadingOverlay } from "@/components/loading-overlay";
 import { SelectField } from "@/components/select-field";
+import { Toast, useToast } from "@/components/toast";
 import { SUPPORTED_CURRENCIES } from "@/lib/currency";
-import { updateExternalCompany, type UpdateExternalCompanyState } from "../actions";
+import { updateExternalCompany } from "../actions";
+import {
+  BTN_P,
+  BTN_S,
+  DETAIL_KEYS,
+  DetailInputRows,
+  DetailReadRows,
+  PENCIL,
+  ReadValue,
+  Row,
+  Section,
+  SPIN,
+  TextInput,
+  isEmailInvalid,
+  type DetailKey,
+  type DetailValues,
+} from "../_company-ui";
+
+interface BaseValues {
+  name: string;
+  type: string;
+  country: string;
+  defaultCurrency: string;
+}
 
 interface EditExternalCompanyFormProps {
   orgSlug: string;
   companyId: string;
-  initialName: string;
-  initialType: string;
-  initialCountry: string;
-  initialDefaultCurrency: string;
+  backHref: string;
+  initialBase: BaseValues;
+  initialDetails: DetailValues;
 }
 
-const initialState: UpdateExternalCompanyState = { error: null };
-
 /**
- * Client Component form for editing an existing external company.
+ * External company detail page body (Stage 42b B1, mockup M3 option A, Q-D90).
  *
- * Uses useActionState (React 19) so the server action can return a user-readable
- * error rather than crashing to an error boundary.
- *
- * Mirrors CreateExternalCompanyForm with all fields editable (name, type,
- * country, defaultCurrency). The backend-generated id is not editable.
- *
- * Stage 13 Batch 2.
+ * Opens read-only. Two sections, "Company" (name, type, country, default currency) and "Contact and Billing"
+ * (the 8 optional details), each with its own Edit, Save and Cancel in place. While one section is being edited
+ * the other's Edit is disabled. Save stays on the page in view mode and shows a toast; a failure keeps the
+ * section in edit with the message (apiErrorMessage, with the Reference on a 5xx). Each Save sends the base
+ * fields and, from the details section only, the 8 details (PATCH: absent = unchanged).
  */
 export function EditExternalCompanyForm({
   orgSlug,
   companyId,
-  initialName,
-  initialType,
-  initialCountry,
-  initialDefaultCurrency,
+  backHref,
+  initialBase,
+  initialDetails,
 }: EditExternalCompanyFormProps) {
   const t = useTranslations("externalCompanies");
-  const [state, formAction, isPending] = useActionState(updateExternalCompany, initialState);
+  const router = useRouter();
+  const toast = useToast();
+
+  const [savedBase, setSavedBase] = useState<BaseValues>(initialBase);
+  const [draftBase, setDraftBase] = useState<BaseValues>(initialBase);
+  const [savedDetails, setSavedDetails] = useState<DetailValues>(initialDetails);
+  const [draftDetails, setDraftDetails] = useState<DetailValues>(initialDetails);
+  const [editing, setEditing] = useState<"company" | "details" | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const typeLabel = (v: string) => (v === "DISTRIBUTOR" ? t("typeDistributor") : t("typeArchitecturalFirm"));
+  const countryLabel = (v: string) => (v === "INDIA" ? t("countryIndia") : v === "UAE" ? t("countryUAE") : v);
+  const currencyLabel = (v: string) =>
+    v === "INR" ? t("currencyINR") : v === "AED" ? t("currencyAED") : v === "USD" ? t("currencyUSD") : v;
+
+  const companyDirty = (Object.keys(savedBase) as (keyof BaseValues)[]).some((k) => draftBase[k] !== savedBase[k]);
+  const detailsDirty = DETAIL_KEYS.some((k) => draftDetails[k] !== savedDetails[k]);
+  const emailBad = isEmailInvalid(draftDetails.email);
+
+  function startEdit(section: "company" | "details") {
+    setDraftBase(savedBase);
+    setDraftDetails(savedDetails);
+    setError(null);
+    setEditing(section);
+  }
+  function cancel() {
+    setDraftBase(savedBase);
+    setDraftDetails(savedDetails);
+    setError(null);
+    setEditing(null);
+  }
+
+  async function save(section: "company" | "details") {
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const base = section === "company" ? { ...draftBase, name: draftBase.name.trim() } : savedBase;
+      const details =
+        section === "details"
+          ? (Object.fromEntries(DETAIL_KEYS.map((k) => [k, draftDetails[k].trim()])) as Record<DetailKey, string>)
+          : undefined;
+      const result = await updateExternalCompany({ orgSlug, companyId, base, details });
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      if (section === "company") {
+        setSavedBase(base);
+        setDraftBase(base);
+      } else if (details) {
+        setSavedDetails(details);
+        setDraftDetails(details);
+      }
+      setEditing(null);
+      toast.show(t("saved"));
+      router.refresh();
+    } catch {
+      setError(t("saveFailed"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function actions(section: "company" | "details", dirty: boolean, invalid: boolean) {
+    if (editing === section) {
+      return (
+        <div className="flex items-center gap-2">
+          <button type="button" disabled={saving} onClick={cancel} className={BTN_S}>
+            {t("cancel")}
+          </button>
+          <button
+            type="button"
+            disabled={saving || !dirty || invalid}
+            onClick={() => save(section)}
+            className={BTN_P}
+          >
+            {saving ? (
+              <>
+                {SPIN}
+                {t("saving")}
+              </>
+            ) : (
+              t("save")
+            )}
+          </button>
+        </div>
+      );
+    }
+    return (
+      <button type="button" disabled={editing !== null} onClick={() => startEdit(section)} className={BTN_S}>
+        {PENCIL}
+        {t("edit")}
+      </button>
+    );
+  }
+
+  const companyEditing = editing === "company";
 
   return (
-    <>
-      <LoadingOverlay visible={isPending} />
+    <div>
+      <Link
+        href={backHref}
+        className="mb-4 inline-flex items-center gap-1.5 text-sm font-semibold text-text-muted hover:text-text-heading"
+      >
+        {t("backToList")}
+      </Link>
 
-      {state.error && (
-        <div className="mb-4 rounded-sm border border-status-failed-bg bg-status-failed-bg px-4 py-3">
-          <p className="text-sm text-status-failed-text">{state.error}</p>
-        </div>
-      )}
+      <h1 className="mb-5 mt-2 text-2xl font-extrabold tracking-tight text-text-heading [overflow-wrap:anywhere]">
+        {savedBase.name}
+      </h1>
 
-      <form action={formAction} className="flex flex-col gap-5">
-        <input type="hidden" name="orgSlug" value={orgSlug} />
-        <input type="hidden" name="companyId" value={companyId} />
-
-        {/* Name */}
-        <div className="flex flex-col gap-1">
-          <label
-            htmlFor="name"
-            className="text-xs font-bold uppercase tracking-wide text-text-muted"
-          >
-            {t("fieldName")}
-          </label>
-          <input
-            id="name"
-            name="name"
-            type="text"
-            required
-            autoComplete="off"
-            defaultValue={initialName}
-            className="rounded-sm border border-border bg-bg-white px-3 py-2 text-sm text-text-body placeholder:text-text-placeholder focus:outline-none focus:border-primary focus:[box-shadow:0_0_0_4px_var(--color-primary-softer)]"
-          />
-        </div>
-
-        {/* Type */}
-        <div className="flex flex-col gap-1">
-          <label
-            htmlFor="type"
-            className="text-xs font-bold uppercase tracking-wide text-text-muted"
-          >
-            {t("fieldType")}
-          </label>
-          <SelectField
-            id="type"
-            name="type"
-            required
-            defaultValue={initialType}
-          >
-            <option value="DISTRIBUTOR">{t("typeDistributor")}</option>
-            <option value="ARCHITECTURAL_FIRM">{t("typeArchitecturalFirm")}</option>
-          </SelectField>
-        </div>
-
-        {/* Country */}
-        <div className="flex flex-col gap-1">
-          <label
-            htmlFor="country"
-            className="text-xs font-bold uppercase tracking-wide text-text-muted"
-          >
-            {t("fieldCountry")}
-          </label>
-          <SelectField
-            id="country"
-            name="country"
-            required
-            defaultValue={initialCountry}
-          >
-            <option value="INDIA">{t("countryIndia")}</option>
-            <option value="UAE">{t("countryUAE")}</option>
-          </SelectField>
-        </div>
-
-        {/* Default Currency */}
-        <div className="flex flex-col gap-1">
-          <label
-            htmlFor="defaultCurrency"
-            className="text-xs font-bold uppercase tracking-wide text-text-muted"
-          >
-            {t("fieldDefaultCurrency")}
-          </label>
-          <SelectField
-            id="defaultCurrency"
-            name="defaultCurrency"
-            required
-            defaultValue={initialDefaultCurrency}
-          >
-            {SUPPORTED_CURRENCIES.map((c) => (
-              <option key={c} value={c}>
-                {t(`currency${c}`)}
-              </option>
-            ))}
-          </SelectField>
-        </div>
-
-        <button
-          type="submit"
-          disabled={isPending}
-          className="rounded-sm bg-primary px-4 py-2 text-sm font-bold text-text-on-primary hover:bg-primary-dark disabled:opacity-50"
+      <div className="flex flex-col gap-5">
+        <Section
+          id="company"
+          title={t("sectionCompany")}
+          action={actions("company", companyDirty, draftBase.name.trim() === "")}
+          error={companyEditing ? error : null}
         >
-          {t("submitEdit")}
-        </button>
-      </form>
-    </>
+          <Row fieldKey="name" label={t("fieldName")} editing={companyEditing}>
+            {companyEditing ? (
+              <TextInput
+                id="name"
+                value={draftBase.name}
+                onChange={(v) => setDraftBase({ ...draftBase, name: v })}
+                disabled={saving}
+                required
+                autoFocus
+              />
+            ) : (
+              <ReadValue id="company-name" value={savedBase.name} notSet={t("notSet")} />
+            )}
+          </Row>
+          <Row fieldKey="type" label={t("fieldType")} editing={companyEditing}>
+            {companyEditing ? (
+              <div className="w-full max-w-[280px]">
+                <SelectField id="f-type" value={draftBase.type} disabled={saving} onChange={(e) => setDraftBase({ ...draftBase, type: e.target.value })}>
+                  <option value="DISTRIBUTOR">{t("typeDistributor")}</option>
+                  <option value="ARCHITECTURAL_FIRM">{t("typeArchitecturalFirm")}</option>
+                </SelectField>
+              </div>
+            ) : (
+              <ReadValue id="company-type" value={typeLabel(savedBase.type)} notSet={t("notSet")} />
+            )}
+          </Row>
+          <Row fieldKey="country" label={t("fieldCountry")} editing={companyEditing}>
+            {companyEditing ? (
+              <div className="w-full max-w-[280px]">
+                <SelectField id="f-country" value={draftBase.country} disabled={saving} onChange={(e) => setDraftBase({ ...draftBase, country: e.target.value })}>
+                  <option value="INDIA">{t("countryIndia")}</option>
+                  <option value="UAE">{t("countryUAE")}</option>
+                </SelectField>
+              </div>
+            ) : (
+              <ReadValue id="company-country" value={countryLabel(savedBase.country)} notSet={t("notSet")} />
+            )}
+          </Row>
+          <Row fieldKey="defaultCurrency" label={t("fieldDefaultCurrency")} editing={companyEditing} last>
+            {companyEditing ? (
+              <div className="w-full max-w-[280px]">
+                <SelectField id="f-defaultCurrency" value={draftBase.defaultCurrency} disabled={saving} onChange={(e) => setDraftBase({ ...draftBase, defaultCurrency: e.target.value })}>
+                  {SUPPORTED_CURRENCIES.map((c) => (
+                    <option key={c} value={c}>
+                      {currencyLabel(c)}
+                    </option>
+                  ))}
+                </SelectField>
+              </div>
+            ) : (
+              <ReadValue id="company-currency" value={currencyLabel(savedBase.defaultCurrency)} notSet={t("notSet")} />
+            )}
+          </Row>
+        </Section>
+
+        <Section
+          id="details"
+          title={t("sectionDetails")}
+          action={actions("details", detailsDirty, emailBad)}
+          error={editing === "details" ? error : null}
+        >
+          {editing === "details" ? (
+            <DetailInputRows
+              values={draftDetails}
+              onChange={(k, v) => setDraftDetails({ ...draftDetails, [k]: v })}
+              disabled={saving}
+              autoFocusFirst
+            />
+          ) : (
+            <DetailReadRows values={savedDetails} />
+          )}
+        </Section>
+      </div>
+      <Toast {...toast} />
+    </div>
   );
 }
