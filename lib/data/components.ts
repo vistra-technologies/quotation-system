@@ -18,6 +18,7 @@ import {
 } from "@/lib/formula-compat";
 import type { FormulaSetBody } from "@/lib/summary/types";
 import { inventoryCombinationIssues, inventoryLinkIssues, matchLinkedKeys } from "@/lib/inventory-link";
+import { dedupeMatchRows, inventoryPicksOf, type PickItem } from "@/lib/inventory-picks";
 import type { MatchRowItem } from "@/lib/inventory-link";
 import { readMatchRows } from "@/lib/inventory-matches";
 import { loadActiveExactKeys } from "@/lib/data/formula-exact-keys";
@@ -119,6 +120,12 @@ export async function listComponentTypes(
     ...t,
     inventoryLinkIssues: linkIssuesOf(t, linked),
     inventoryLinkCodes: [...(linked.codes.get(t.id) ?? [])].sort(),
+    // Stage 42a B3 (G2): what the Catalog "From Inventory" picks and the combination quick-add need on the client.
+    // Picks per linked field (active items only), the distinct Matches rows, and the active set's exactKeys for the
+    // type (null = the org has no set), so the editor can recompute missing combinations on the unsaved draft.
+    inventoryPicks: inventoryPicksOf(t.fieldsSchema, linked.pickItems.get(t.id) ?? [], matchKeysOf(t, linked)),
+    inventoryMatchRows: dedupeMatchRows(linked.items.get(t.id) ?? []),
+    inventoryExactKeys: exact.get(t.code) ?? null,
     // Stage 37 Q1: linked fields that are Matches row keys (combination fields, not code fields) and the
     // combinations of them no active item covers. Batch 3 shows them; Batch 2 only serves the data.
     inventoryMatchLinkedKeys: [...matchKeysOf(t, linked)],
@@ -137,6 +144,8 @@ interface LinkedInventory {
   codes: Map<string, Set<string>>;
   /** Every item (active or not) with its Matches rows (Stage 37 combination check, Q1). */
   items: Map<string, MatchRowItem[]>;
+  /** Stage 42a B3: every item with its code, Part key and rows, for the Catalog picks (inactive filtered there). */
+  pickItems: Map<string, PickItem[]>;
 }
 
 /**
@@ -149,15 +158,18 @@ async function loadLinkedCodes(
   types: Array<{ id: string; fieldsSchema: FieldEntry[] }>,
 ): Promise<LinkedInventory> {
   const typeIds = types.filter((t) => t.fieldsSchema.some((f) => f.inventoryLinked === true)).map((t) => t.id);
-  const out: LinkedInventory = { codes: new Map(), items: new Map() };
+  const out: LinkedInventory = { codes: new Map(), items: new Map(), pickItems: new Map() };
   if (typeIds.length === 0) return out;
   const items = await prisma.inventoryItem.findMany({
     where: { organizationId, componentTypeId: { in: typeIds } },
-    select: { code: true, componentTypeId: true, active: true, attributes: true },
+    select: { code: true, componentTypeId: true, active: true, attributes: true, partKey: true },
   });
   for (const it of items) {
     if (!it.componentTypeId) continue;
     const rows = readMatchRows(it.attributes);
+    const pickList = out.pickItems.get(it.componentTypeId) ?? [];
+    pickList.push({ code: it.code, partKey: it.partKey, active: it.active, rows });
+    out.pickItems.set(it.componentTypeId, pickList);
     if (Object.keys(rows).length > 0) {
       const list = out.items.get(it.componentTypeId) ?? [];
       list.push({ active: it.active, rows });

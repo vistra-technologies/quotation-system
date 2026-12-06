@@ -79,6 +79,10 @@ function withoutLinkCodes(t: CT | undefined): unknown {
   if (!t) return t;
   const copy: Record<string, unknown> = { ...(t as unknown as Record<string, unknown>) };
   delete copy.inventoryLinkCodes;
+  // Stage 42a B3 (G2): the three Catalog picks fields ride on the opt-in list only, like inventoryLinkCodes.
+  delete copy.inventoryPicks;
+  delete copy.inventoryMatchRows;
+  delete copy.inventoryExactKeys;
   return copy;
 }
 async function typeId(g: Guarded, slug: string, code: string): Promise<string> {
@@ -709,6 +713,60 @@ test.describe("catalog: create / edit / field values (throwaway org B)", () => {
     const one = (await ok<{ componentType: Row }>(await orgB.get(B(`/component-types/${ct.id}`)))).componentType;
     expect(one.inventoryCombinationIssues).toEqual([]);
     expect(one.inventoryMatchLinkedKeys.sort()).toEqual(["grade", "size"]);
+  });
+
+  // Stage 42a B3 (G2, G7): the opt-in list carries the "From Inventory" picks. Code field = codes of ACTIVE items of the
+  // type with that partKey; Matches field = distinct row values of ACTIVE items; no parent filter. Org B only.
+  test("component-types ?include=inventoryLinkIssues carries inventoryPicks / inventoryMatchRows: active same-type items only, by partKey and row value; absent from the plain list and by-id", async ({ run, orgB }) => {
+    const B = (p: string) => orgApi(run.orgB.slug, p);
+    const sfx = tag();
+    const fields: Field[] = [
+      { key: "grade", label: "Grade", type: "dropdown", required: true, basic: true, inventoryLinked: true },
+      { key: "size", label: "Size", type: "dropdown", required: true, basic: true, dependsOn: "grade", inventoryLinked: true },
+      { key: "hinge", label: "Hinge", type: "dropdown", required: false, basic: false, inventoryLinked: true },
+      { key: "plain", label: "Plain", type: "dropdown", required: false, basic: false },
+    ];
+    const ct = await mkBType({ run, orgB }, fields);
+    const other = await mkBType({ run, orgB }, fields);
+    const config: Config = {
+      grade: { options: ["G1", "G2"] },
+      size: { valueMap: { G1: ["S1"], G2: ["S2"] } },
+      hinge: { options: [] },
+      plain: { options: [] },
+    };
+    await ok(await orgB.put(B(`/component-types/${ct.id}/field-values`), { data: { fieldOptionsConfig: config } }));
+    const [h1, h2, hOff, hOther, hNull] = ["h1", "h2", "hoff", "hother", "hnull"].map((k) => `${run.prefix}pk-${k}-${sfx}`);
+    const mk = async (code: string, over: Record<string, unknown>) =>
+      (await ok<{ item: { id: string } }>(await orgB.post(B("/inventory"), { data: { code, name: `${code} n`, measurementUnit: "m²", ...over } }), 201)).item.id;
+    await mk(h2, { componentTypeId: ct.id, partKey: "hinge" });
+    await mk(h1, { componentTypeId: ct.id, partKey: "hinge" });
+    await mk(hOff, { componentTypeId: ct.id, partKey: "hinge", active: false });
+    await mk(hOther, { componentTypeId: other.id, partKey: "hinge" });
+    await mk(hNull, { componentTypeId: ct.id }); // Part Other (NULL partKey): never a pick
+    await mk(`${run.prefix}pk-ma-${sfx}`, { componentTypeId: ct.id, attributes: { grade: "G1", size: "S1" } });
+    await mk(`${run.prefix}pk-mb-${sfx}`, { componentTypeId: ct.id, attributes: { grade: "G2", size: "S2" } });
+    await mk(`${run.prefix}pk-mc-${sfx}`, { componentTypeId: ct.id, attributes: { grade: "G2", size: "S2" } });
+    await mk(`${run.prefix}pk-md-${sfx}`, { componentTypeId: ct.id, attributes: { grade: "G9", size: "S9" }, active: false });
+
+    type Row = CT & { inventoryPicks: Record<string, string[]>; inventoryMatchRows: Array<{ active: boolean; rows: Record<string, string> }>; inventoryExactKeys: string[][] | null };
+    const row = (await listTypesWithIssues(orgB, run.orgB.slug)).find((x) => x.id === ct.id) as Row;
+    expect(row.inventoryPicks.hinge).toEqual([h1, h2].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })));
+    expect(row.inventoryPicks.grade).toEqual(["G1", "G2"]); // inactive G9 never offered
+    expect(row.inventoryPicks.size).toEqual(["S1", "S2"]); // same list under every parent value (no filter)
+    expect(row.inventoryPicks).not.toHaveProperty("plain"); // not inventory linked
+    // distinct by active + rows: the two identical G2/S2 items are one entry
+    expect(row.inventoryMatchRows).toHaveLength(3);
+    expect(row.inventoryMatchRows.filter((r) => r.active)).toHaveLength(2);
+    // the other type's list is its own
+    const otherRow = (await listTypesWithIssues(orgB, run.orgB.slug)).find((x) => x.id === other.id) as Row;
+    expect(otherRow.inventoryPicks.hinge).toEqual([hOther]);
+
+    const plain = (await listTypes(orgB, run.orgB.slug)).find((x) => x.id === ct.id) as unknown as Record<string, unknown>;
+    const byId = (await ok<{ componentType: Record<string, unknown> }>(await orgB.get(B(`/component-types/${ct.id}`)))).componentType;
+    for (const k of ["inventoryPicks", "inventoryMatchRows"]) {
+      expect(plain).not.toHaveProperty(k);
+      expect(byId).not.toHaveProperty(k);
+    }
   });
 
   // Stage 31 S31-10: POST with a code the org already has maps the P2002 to 409 (was a 500, backlog).

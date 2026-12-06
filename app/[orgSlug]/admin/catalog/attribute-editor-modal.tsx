@@ -4,10 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import type { FieldEntry } from "@/lib/types/field-entry";
 import type { FieldOptionsConfig } from "@/lib/types/field-options-config";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { descendants, emptyGroupCount, findAttr, isChain, sync } from "./catalog-model";
+import { descendants, emptyGroupCount, findAttr, isChain, lastMatchKey, sync } from "./catalog-model";
 import { AttributeStepEditor } from "./attribute-step-editor";
 import { apiErrorMessage } from "@/lib/api-error-message";
-import { inventoryLinkIssues } from "@/lib/inventory-link";
+import { inventoryCombinationIssues, inventoryLinkIssues, type MatchRowItem } from "@/lib/inventory-link";
 import { InventoryItemDrawer } from "../inventory/_item-drawer";
 
 interface AttributeEditorModalProps {
@@ -25,6 +25,13 @@ interface AttributeEditorModalProps {
   matchLinkedKeys: ReadonlySet<string>;
   canAddInventory: boolean;
   onInventoryAdded: (code: string) => void;
+  /** Stage 42a B3: "From Inventory" picks per linked field of this type (no parent filter). */
+  picks: Record<string, string[]>;
+  /** Stage 42a B3: the type's distinct Matches rows and active exactKeys, to recompute missing combinations on the draft. */
+  matchRows: ReadonlyArray<MatchRowItem>;
+  exactKeys: string[][] | null;
+  /** Stage 42a B3 (G8): a combination quick-add was saved; the owner appends its row to its local state. */
+  onComboAdded: (rows: Record<string, string>) => void;
   onClose: () => void;
   /** Fires exactly once, after the single PUT that commits the whole (possibly multi-step) session. */
   onSaved: (newConfig: FieldOptionsConfig, savedLabel: string) => void;
@@ -63,6 +70,10 @@ export function AttributeEditorModal({
   matchLinkedKeys,
   canAddInventory,
   onInventoryAdded,
+  picks,
+  matchRows,
+  exactKeys,
+  onComboAdded,
   onClose,
   onSaved,
 }: AttributeEditorModalProps) {
@@ -76,9 +87,23 @@ export function AttributeEditorModal({
   // The missing value whose "Add to inventory" drawer is open (null = closed).
   const [quickAddCode, setQuickAddCode] = useState<string | null>(null);
   // Stage 37 B3-D2: the shared Inventory drawer, opened over this modal with type, Part and Code prefilled and locked.
+  // Stage 42a B3 (AC4): a missing combination being added: Matches rows locked, unit m2, whole packs off, no price.
+  const [quickAddCombo, setQuickAddCombo] = useState<Record<string, string> | null>(null);
   const quickAddPrefill = useMemo(
-    () => (quickAddCode === null ? undefined : { typeId, partKey: currentFieldKey, code: quickAddCode }),
-    [quickAddCode, typeId, currentFieldKey],
+    () =>
+      quickAddCombo !== null
+        ? {
+            typeId,
+            partKey: null,
+            code: "",
+            rows: Object.entries(quickAddCombo).map(([key, value]) => ({ key, value })),
+            measurementUnit: "m²",
+            soldInWholePacks: false,
+          }
+        : quickAddCode === null
+          ? undefined
+          : { typeId, partKey: currentFieldKey, code: quickAddCode },
+    [quickAddCode, quickAddCombo, typeId, currentFieldKey],
   );
   const quickAddTypes = useMemo(
     () => [{ id: typeId, code: "", name: typeName, fieldsSchema, fieldOptionsConfig: savedConfig }],
@@ -89,6 +114,9 @@ export function AttributeEditorModal({
   // Stage 35 B8: the same rule the server runs (lib/inventory-link.ts), on the unsaved draft, so a value is flagged
   // the moment it is added or renamed.
   const draftIssues = inventoryLinkIssues(fieldsSchema, draftConfig, (code) => linkedCodes.has(code), matchLinkedKeys);
+  // Stage 42a B3 (G5/G6): missing combinations on the unsaved draft, shown on the last Matches field.
+  const draftCombos = inventoryCombinationIssues(fieldsSchema, draftConfig, matchRows, exactKeys ?? undefined);
+  const comboKey = lastMatchKey(fieldsSchema, matchLinkedKeys);
   const plan = flow ? flow.plan : [currentFieldKey, ...descendants(fieldsSchema, currentFieldKey)];
   const curEmpty = emptyGroupCount(fieldsSchema, draftConfig, currentField);
   const nextField = (() => {
@@ -363,6 +391,11 @@ export function AttributeEditorModal({
               searchQuery=""
               inFlow={flow !== null}
               missingValues={draftIssues[currentFieldKey] ?? []}
+              picks={picks[currentFieldKey] ?? null}
+              isCodeField={!matchLinkedKeys.has(currentFieldKey)}
+              combos={draftCombos}
+              comboKey={comboKey}
+              onAddCombo={setQuickAddCombo}
               canAddInventory={canAddInventory}
               onAddInventory={setQuickAddCode}
               onChange={handleMutate}
@@ -419,11 +452,16 @@ export function AttributeEditorModal({
           types={quickAddTypes}
           orgSlug={orgSlug}
           prefill={quickAddPrefill}
-          onClose={() => setQuickAddCode(null)}
+          onClose={() => {
+            setQuickAddCode(null);
+            setQuickAddCombo(null);
+          }}
           onOpenItem={() => {}}
           onSaved={() => {
-            if (quickAddCode !== null) onInventoryAdded(quickAddCode);
+            if (quickAddCombo !== null) onComboAdded(quickAddCombo);
+            else if (quickAddCode !== null) onInventoryAdded(quickAddCode);
             setQuickAddCode(null);
+            setQuickAddCombo(null);
           }}
         />
       )}

@@ -70,7 +70,15 @@ interface ItemDrawerProps {
   onSaved: (kind: "created" | "updated") => void;
   getRestoreTarget?: () => HTMLElement | null;
   /** Catalog quick-add (B3-D2/D3): open a new item with the type, Part and Code prefilled and locked. */
-  prefill?: { typeId: string; partKey: string; code: string };
+  /** Stage 42a B3: partKey null = Other; `rows`, `measurementUnit` and `soldInWholePacks` seed a combination quick-add. */
+  prefill?: {
+    typeId: string;
+    partKey: string | null;
+    code: string;
+    rows?: Array<{ key: string; value: string }>;
+    measurementUnit?: string;
+    soldInWholePacks?: boolean;
+  };
   /** The org's active formula set for the "Not billed" note (S42a-12); null or omitted = no note. */
   formulaSet?: DrawerFormulaSet | null;
   /** Shows the view mode footer's Duplicate button; the Catalog opener omits it. */
@@ -120,7 +128,15 @@ export function InventoryItemDrawer({
         : dupFrom
           ? { ...draftFromItem(dupFrom), code: "" }
           : prefill
-          ? { ...blankDraft(), componentTypeId: prefill.typeId, partKey: prefill.partKey, code: prefill.code }
+          ? {
+              ...blankDraft(),
+              componentTypeId: prefill.typeId,
+              partKey: prefill.partKey,
+              code: prefill.code,
+              rows: prefill.rows ?? [],
+              measurementUnit: prefill.measurementUnit ?? "",
+              soldInWholePacks: prefill.soldInWholePacks ?? true,
+            }
           : blankDraft(),
     [item, dupFrom, prefill],
   );

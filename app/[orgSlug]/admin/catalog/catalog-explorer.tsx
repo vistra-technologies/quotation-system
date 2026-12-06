@@ -3,8 +3,8 @@
 import { useState } from "react";
 import type { FieldEntry } from "@/lib/types/field-entry";
 import type { FieldOptionsConfig } from "@/lib/types/field-options-config";
-import { choiceFields, emptyGroups, isChain, missingCount, neverShownKeys, offenderKeys, sync } from "./catalog-model";
-import { inventoryLinkIssues } from "@/lib/inventory-link";
+import { choiceFields, emptyGroups, isChain, lastMatchKey, missingCount, neverShownKeys, offenderKeys, sync, withCombinationIssues } from "./catalog-model";
+import { inventoryCombinationIssues, inventoryLinkIssues, type MatchRowItem } from "@/lib/inventory-link";
 import { SegmentTabs } from "./segment-tabs";
 import { CatalogTree } from "./catalog-tree";
 import { AttributeEditorModal } from "./attribute-editor-modal";
@@ -20,6 +20,12 @@ export interface CatalogComponentType {
   inventoryLinkCodes: string[];
   /** Stage 37 Q1: linked fields that are Matches row keys; the per-code check skips them. */
   inventoryMatchLinkedKeys: string[];
+  /** Stage 42a B3: "From Inventory" picks per linked field (active items, no parent filter). */
+  inventoryPicks: Record<string, string[]>;
+  /** Stage 42a B3: the distinct Matches rows, to recompute missing combinations on the client. */
+  inventoryMatchRows: MatchRowItem[];
+  /** Stage 42a B3: the active formula set's exactKeys for this type (null = none). */
+  inventoryExactKeys: string[][] | null;
 }
 
 interface CatalogExplorerProps {
@@ -50,6 +56,10 @@ export function CatalogExplorer({ orgSlug, componentTypes, canAddInventory }: Ca
   const [linkedByType, setLinkedByType] = useState<Record<string, Set<string>>>(() =>
     Object.fromEntries(componentTypes.map((ct) => [ct.id, new Set(ct.inventoryLinkCodes)])),
   );
+  // Stage 42a B3 (G8): the Matches rows per type; a combination quick-add appends its row, so the warning clears.
+  const [matchRowsByType, setMatchRowsByType] = useState<Record<string, MatchRowItem[]>>(() =>
+    Object.fromEntries(componentTypes.map((ct) => [ct.id, ct.inventoryMatchRows])),
+  );
   // The last offender the pill opened, per type: the next click steps from it, a new type (or a changed offender set) starts at the first.
   const [lastOffender, setLastOffender] = useState<Record<string, string>>({});
   const [activeTypeId, setActiveTypeId] = useState(componentTypes[0]?.id ?? "");
@@ -68,6 +78,10 @@ export function CatalogExplorer({ orgSlug, componentTypes, canAddInventory }: Ca
     setLinkedByType((prev) => ({ ...prev, [typeId]: new Set(prev[typeId]).add(code) }));
   }
 
+  function handleComboAdded(typeId: string, rows: Record<string, string>) {
+    setMatchRowsByType((prev) => ({ ...prev, [typeId]: [...(prev[typeId] ?? []), { active: true, rows }] }));
+  }
+
   if (!active) return null;
 
   const activeFields = choiceFields(active.fieldsSchema);
@@ -77,7 +91,13 @@ export function CatalogExplorer({ orgSlug, componentTypes, canAddInventory }: Ca
   // Stage 35 S35-5: gated fields whose `in` values this org's controller cannot produce (warn-only).
   const neverCount = neverShownKeys(activeFields, activeConfig).size;
   // Stage 35 S35-8: missing inventory values; the pill steps through the offending fields in tree order.
-  const activeIssues = inventoryLinkIssues(active.fieldsSchema, activeConfig, (code) => linkedByType[active.id]?.has(code) === true, new Set(active.inventoryMatchLinkedKeys));
+  // Stage 42a B3 (G5): missing combinations count too, merged under the last Matches field.
+  const activeCombos = inventoryCombinationIssues(active.fieldsSchema, activeConfig, matchRowsByType[active.id] ?? [], active.inventoryExactKeys ?? undefined);
+  const activeIssues = withCombinationIssues(
+    inventoryLinkIssues(active.fieldsSchema, activeConfig, (code) => linkedByType[active.id]?.has(code) === true, new Set(active.inventoryMatchLinkedKeys)),
+    lastMatchKey(active.fieldsSchema, new Set(active.inventoryMatchLinkedKeys)),
+    activeCombos,
+  );
   const missingTotal = missingCount(activeIssues);
   const offenders = offenderKeys(activeFields, activeIssues);
 
@@ -179,6 +199,10 @@ export function CatalogExplorer({ orgSlug, componentTypes, canAddInventory }: Ca
           typeName={componentTypes.find((ct) => ct.id === openAttr.typeId)?.name ?? ""}
           linkedCodes={linkedByType[openAttr.typeId] ?? new Set<string>()}
           matchLinkedKeys={new Set(componentTypes.find((ct) => ct.id === openAttr.typeId)?.inventoryMatchLinkedKeys ?? [])}
+          picks={componentTypes.find((ct) => ct.id === openAttr.typeId)?.inventoryPicks ?? {}}
+          matchRows={matchRowsByType[openAttr.typeId] ?? []}
+          exactKeys={componentTypes.find((ct) => ct.id === openAttr.typeId)?.inventoryExactKeys ?? null}
+          onComboAdded={(rows) => handleComboAdded(openAttr.typeId, rows)}
           canAddInventory={canAddInventory}
           onInventoryAdded={(code) => handleInventoryAdded(openAttr.typeId, code)}
           openFieldKey={openAttr.fieldKey}

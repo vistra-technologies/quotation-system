@@ -1504,10 +1504,159 @@ test.describe("Stage 35 B4: visibility UI (Configuration form, Catalog, SuperAdm
       await expect(dlg.getByRole("button", { name: /to inventory/ })).toHaveCount(0);
       // the server gate agrees: this role cannot create inventory items
       expect((await api.post(fx.B("/inventory"), { data: { code: "X", name: "x", measurementUnit: "pieces" } })).status()).toBe(403);
+      // Stage 42a B3: a missing combination badge is text only too (no add button)
+      const cb = await comboFixture(run, orgB);
+      await page.goto(orgUrl(run.orgB.slug, "/admin/catalog"));
+      await page.getByRole("tab", { name: new RegExp(`\\(${cb.type.code}\\)`) }).click();
+      await page.locator('[data-node-id="size"]').filter({ visible: true }).getByRole("button", { name: /^Edit Thickness/ }).click();
+      await dlg.getByTestId("value-not-in-inventory").hover();
+      await expect(page.getByRole("tooltip").filter({ visible: true })).toHaveText("Not in inventory");
+      await expect(page.getByTestId("inventory-badge-add")).toHaveCount(0);
     } finally {
       await ctx?.close();
       await api.dispose();
     }
+  });
+
+  // Stage 42a B3 (M2 / Q-D87, G4 to G8) — Catalog "From Inventory" picks and the combination quick-add. Org B only, each
+  // test builds its own type (the shared fixture type above keeps its pill counts) and items; org B's hard delete at
+  // teardown removes them. No formula set swap here (exactKeys is covered in engine-match.spec).
+  async function pickFixture(run: RunState, orgB: import("../fixtures/clients").Guarded) {
+    const B = (p: string) => orgApi(run.orgB.slug, p);
+    const cats = (await ok<{ categories: { id: string }[] }>(await orgB.get(B("/component-categories")))).categories;
+    const type = (await ok<{ componentType: { id: string; name: string; code: string } }>(
+      await orgB.post(B("/component-types"), {
+        data: { code: `RGRP${tag().toUpperCase()}`, name: `${run.prefix}pk-${tag()}`, categoryId: cats[0].id, fieldsSchema: [fld("kind", "Kind", { required: true }), fld("luf", "Luf Profile", { required: true, ...dep, inventoryLinked: true })] },
+      }),
+      201,
+    )).componentType;
+    return { B, type };
+  }
+  async function comboFixture(run: RunState, orgB: import("../fixtures/clients").Guarded) {
+    const B = (p: string) => orgApi(run.orgB.slug, p);
+    const cats = (await ok<{ categories: { id: string }[] }>(await orgB.get(B("/component-categories")))).categories;
+    const type = (await ok<{ componentType: { id: string; name: string; code: string } }>(
+      await orgB.post(B("/component-types"), {
+        data: {
+          code: `RGRQ${tag().toUpperCase()}`,
+          name: `${run.prefix}cb-${tag()}`,
+          categoryId: cats[0].id,
+          fieldsSchema: [
+            fld("grade", "Glass Type", { required: true, inventoryLinked: true }),
+            fld("size", "Thickness", { required: true, dependsOn: "grade", inventoryLinked: true }),
+          ],
+        },
+      }),
+      201,
+    )).componentType;
+    await ok(await orgB.put(B(`/component-types/${type.id}/field-values`), {
+      data: { fieldOptionsConfig: { grade: { options: ["TST1", "TST2"] }, size: { valueMap: { TST1: ["10"], TST2: ["10", "13"] } } } },
+    }));
+    for (const [g, s] of [["TST1", "10"], ["TST2", "10"]]) {
+      await ok(await orgB.post(B("/inventory"), { data: { code: `${run.prefix}cb-${g}-${s}-${tag()}`, name: `${run.prefix}cb-${g}-${s}`, measurementUnit: "m²", componentTypeId: type.id, attributes: { grade: g, size: s } } }), 201);
+    }
+    return { B, type }; // the one missing combination: TST2 / 13
+  }
+
+  test("B3 UI AC1/AC2/AC3/AC5 org Catalog picks: From Inventory row per list, same picks under every parent value, inactive item absent, Add all adds only the missing, a case variant of a code is replaced in place (its red badge goes), Save stores plain strings", async ({ browser, run, orgB }) => {
+    test.setTimeout(180_000);
+    const { B, type } = await pickFixture(run, orgB);
+    const P = `RGRP${tag().toUpperCase()}`;
+    const [A1, A2, A3, PDL] = [`${P}-A1`, `${P}-A2`, `${P}-A3`, `${P}-PDL`];
+    const typed = PDL.toLowerCase();
+    await ok(await orgB.put(B(`/component-types/${type.id}/field-values`), {
+      data: { fieldOptionsConfig: { kind: { options: ["K1", "K2"] }, luf: { valueMap: { K1: [A1], K2: [A1, typed] } } } },
+    }));
+    for (const [code, active] of [[A1, true], [A2, true], [A3, false], [PDL, true]] as const) {
+      await ok(await orgB.post(B("/inventory"), { data: { code, name: `${code} n`, measurementUnit: "pieces", componentTypeId: type.id, partKey: "luf", active } }), 201);
+    }
+    await withPage({ browser, run }, "orgB-admin", undefined, async (o) => {
+      const page = o.page;
+      await page.goto(orgUrl(run.orgB.slug, "/admin/catalog"));
+      await page.getByRole("tab", { name: new RegExp(`\\(${type.code}\\)`) }).click();
+      await page.locator('[data-node-id="luf"]').filter({ visible: true }).getByRole("button", { name: /^Edit Luf Profile/ }).click();
+      const dlg = page.getByRole("dialog").filter({ visible: true });
+      const k1 = dlg.getByRole("group", { name: "From Inventory for Kind K1", exact: true });
+      const k2 = dlg.getByRole("group", { name: "From Inventory for Kind K2", exact: true });
+      const badges = dlg.getByTestId("value-not-in-inventory");
+
+      // AC1/AC2: the row under each list; an Added pick is disabled; the same picks show under both parent values
+      await expect(k1).toContainText("From Inventory");
+      await expect(k1.getByRole("button", { name: `${A1}, added`, exact: true })).toBeDisabled();
+      await expect(k1.getByRole("button", { name: `Add ${A2}`, exact: true })).toBeEnabled();
+      await expect(k2.getByRole("button", { name: `Add ${A2}`, exact: true })).toBeEnabled();
+      await expect(dlg.getByRole("button", { name: `Add ${A3}` })).toHaveCount(0); // inactive item never offered
+      await expect(badges).toHaveCount(1); // the typed lowercase code in K2 is not an inventory code
+
+      // AC5: Add all adds only what is missing and shows the count
+      await expect(k1.getByRole("button", { name: /^Add all/ })).toHaveText("Add all (2)");
+      await k1.getByRole("button", { name: /^Add all/ }).click();
+      await expect(dlg.getByRole("button", { name: `Remove ${A2}` })).toHaveCount(1);
+      await expect(k1.getByRole("button", { name: `${A2}, added`, exact: true })).toBeDisabled();
+      await expect(k1.getByRole("button", { name: "Add all", exact: true })).toBeDisabled();
+
+      // G4 (Q-D89 default): a pick that differs from a typed code only in case is enabled, and replaces it in place
+      await expect(k2.getByRole("button", { name: `Add ${PDL}`, exact: true })).toBeEnabled();
+      await k2.getByRole("button", { name: `Add ${PDL}`, exact: true }).click();
+      await expect(dlg.getByRole("button", { name: `Remove ${typed}` })).toHaveCount(0); // no duplicate left behind
+      await expect(dlg.getByRole("button", { name: `Remove ${PDL}` })).toHaveCount(2); // K1 (Add all) and K2 (replaced)
+      await expect(k2.getByRole("button", { name: `${PDL}, added`, exact: true })).toBeDisabled();
+      await expect(badges).toHaveCount(0);
+
+      // AC3: Save stores plain strings, the same shape as typed values
+      await dlg.getByRole("button", { name: "Save changes" }).click();
+      await expect(dlg).toHaveCount(0);
+    });
+    const cfg = (await ok<{ componentType: { fieldOptionsConfig: { luf: { valueMap: Record<string, unknown[]> } } } }>(await orgB.get(B(`/component-types/${type.id}/field-values`)))).componentType.fieldOptionsConfig;
+    expect(cfg.luf.valueMap).toEqual({ K1: [A1, A2, PDL], K2: [A1, PDL] });
+    for (const v of Object.values(cfg.luf.valueMap).flat()) expect(typeof v).toBe("string");
+  });
+
+  test("B3 UI AC4 org Catalog (MANAGE_PRICING): a missing combination counts in the header and editor pills, its badge sits on the last Matches field chip under the right parent, the quick add opens the drawer with Matches rows locked, m2, whole packs off, no price; Save clears the badge and pills", async ({ browser, run, orgB }) => {
+    test.setTimeout(180_000);
+    const { B, type } = await comboFixture(run, orgB);
+    await withPage({ browser, run }, "orgB-admin", undefined, async (o) => {
+      const page = o.page;
+      await page.goto(orgUrl(run.orgB.slug, "/admin/catalog"));
+      await page.getByRole("tab", { name: new RegExp(`\\(${type.code}\\)`) }).click();
+      const pill = page.getByTestId("not-in-inventory-pill").filter({ visible: true });
+      await expect(pill).toHaveText("1 not in inventory"); // G5: the combination counts
+      await page.locator('[data-node-id="size"]').filter({ visible: true }).getByRole("button", { name: /^Edit Thickness/ }).click();
+      const dlg = page.getByRole("dialog").filter({ visible: true });
+      const badges = dlg.getByTestId("value-not-in-inventory");
+      await expect(dlg.getByTestId("editor-not-in-inventory-pill")).toHaveText("1 not in inventory");
+      await expect(badges).toHaveCount(1); // G6: only on TST2 / 13
+      const tst2 = dlg.locator("div.rounded-xl", { hasText: "Glass Type: TST2" });
+      await expect(tst2.getByTestId("value-not-in-inventory")).toHaveCount(1);
+      await badges.hover();
+      await page.getByTestId("inventory-badge-add").filter({ visible: true }).click();
+
+      const panel = page.getByRole("dialog", { name: "New item" });
+      await expect(panel).toBeVisible();
+      await expect(panel.getByTestId("quick-add-type")).toContainText(type.name);
+      await expect(panel.getByTestId("quick-add-part")).toContainText("Other");
+      const locked = panel.getByRole("combobox").filter({ hasText: /^(Glass Type|TST2|Thickness|13)$/ });
+      await expect(locked).toHaveCount(4);
+      for (let i = 0; i < 4; i++) await expect(locked.nth(i)).toBeDisabled();
+      await expect(panel.getByRole("combobox").filter({ hasText: "m²" })).toBeVisible();
+      await expect(panel.getByRole("switch", { name: "Sold in whole packs" })).toHaveAttribute("aria-checked", "false");
+      const name = `${run.prefix}cb-new-${tag()}`;
+      await panel.getByLabel("Name", { exact: false }).first().fill(name);
+      await panel.getByRole("button", { name: "Create item" }).click();
+      await expect(panel).toHaveCount(0);
+      await expect(badges).toHaveCount(0);
+      await expect(dlg.getByTestId("editor-not-in-inventory-pill")).toHaveCount(0);
+      await dlg.getByRole("button", { name: "Cancel" }).click();
+      await expect(dlg).toHaveCount(0);
+      await expect(pill).toHaveCount(0);
+
+      const item = (await ok<{ items: { name: string; componentTypeId: string | null; measurementUnit: string; soldInWholePacks: boolean; attributes: unknown; prices?: unknown[] }[] }>(await orgB.get(B("/inventory")))).items.find((i) => i.name === name)!;
+      expect(item.componentTypeId).toBe(type.id);
+      expect(item.measurementUnit).toBe("m²");
+      expect(item.soldInWholePacks).toBe(false);
+      expect(JSON.stringify(item.attributes)).toContain("13");
+      expect(item.prices ?? []).toHaveLength(0);
+    });
   });
 
   test("UI AC2 SuperAdmin edit form: Show-when lists only earlier dropdown/radio fields, value chips, Linked toggle on dropdown/radio only, retyping clears Linked, a server 400 shows inline", async ({ browser, run, sa, orgB }) => {

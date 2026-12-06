@@ -6,11 +6,16 @@ import type { FieldOptionsConfig } from "@/lib/types/field-options-config";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { InventoryBadge } from "./inventory-badge";
 import {
+  addableCount,
+  applyPicks,
+  comboFor,
+  comboLabel,
   emptyGroups,
   findAttr,
   kids,
   listFor,
   parentValuesOf,
+  pickStatus,
   removalImpact,
   valuesOf,
   type RemovalImpactEntry,
@@ -30,6 +35,14 @@ interface AttributeStepEditorProps {
   inFlow: boolean;
   /** Stage 35 S35-8 / B8: this field's DRAFT values with no active same-type inventory item (empty when not linked). */
   missingValues: string[];
+  /** Stage 42a B3: this field's "From Inventory" picks (null = the field is not inventory linked). No parent filter. */
+  picks: string[] | null;
+  /** Stage 42a B3 (G4): a code field replaces a case-variant typed value with the inventory spelling; a Matches field does not. */
+  isCodeField: boolean;
+  /** Stage 42a B3 (G5/G6): the draft's missing combinations and the last Matches field they are shown on. */
+  combos: ReadonlyArray<Readonly<Record<string, string>>>;
+  comboKey: string | null;
+  onAddCombo: (combo: Record<string, string>) => void;
   /** MANAGE_PRICING: the badge tooltip carries the "Add to inventory" button. */
   canAddInventory: boolean;
   onAddInventory: (code: string) => void;
@@ -57,6 +70,11 @@ export function AttributeStepEditor({
   searchQuery,
   inFlow,
   missingValues,
+  picks,
+  isCodeField,
+  combos,
+  comboKey,
+  onAddCombo,
   canAddInventory,
   onAddInventory,
   onChange,
@@ -84,13 +102,16 @@ export function AttributeStepEditor({
 
   const q = searchQuery.trim().toLowerCase();
   // Stage 35 B8: the field's live "N not in inventory" pill (saved and unsaved values).
+  // Stage 42a B3 (G5): the last Matches field's count also includes its missing combinations.
+  const comboCount = field.key === comboKey ? combos.length : 0;
+  const missingTotal = missingValues.length + comboCount;
   const missingPill =
-    field.inventoryLinked && missingValues.length > 0 ? (
+    field.inventoryLinked && missingTotal > 0 ? (
       <span
         data-testid="editor-not-in-inventory-pill"
         className="whitespace-nowrap rounded-pill border border-[#F3B8B2] bg-[#FDE3E0] px-2 py-0.5 text-[11.5px] font-extrabold text-[#B3261E]"
       >
-        {missingValues.length} not in inventory
+        {missingTotal} not in inventory
       </span>
     ) : null;
 
@@ -169,30 +190,43 @@ export function AttributeStepEditor({
       setErrors({ [groupInputKey(groupKey)]: `"${v}" already exists here.` });
       return;
     }
-    const renamedList = list.map((x) => (x === oldValue ? v : x));
+    writeList(groupKey, list.map((x) => (x === oldValue ? v : x)), [[oldValue, v]]);
+  }
+
+  /** Writes one group's list; each rename `[old, new]` carries `old`'s downstream lists across to `new` (shared by Rename and the case-replace pick). */
+  function writeList(groupKey: string | null, newList: string[], renames: Array<[string, string]>) {
     const next: FieldOptionsConfig = { ...draftConfig };
     if (groupKey === null) {
-      next[field.key] = { options: renamedList };
+      next[field.key] = { options: newList };
     } else {
       const entry = draftConfig[field.key];
       const valueMap = entry && "valueMap" in entry ? { ...entry.valueMap } : {};
-      valueMap[groupKey] = renamedList;
+      valueMap[groupKey] = newList;
       next[field.key] = { valueMap };
     }
     // Carry the renamed value's downstream lists across to the new name (direct children only —
     // sync() below propagates any further-downstream consequences).
-    const stillThere = valuesOf(fieldsSchema, { ...draftConfig, [field.key]: next[field.key] }, field).includes(v);
-    for (const child of children) {
-      const childEntry = draftConfig[child.key];
-      const childMap = childEntry && "valueMap" in childEntry ? { ...childEntry.valueMap } : {};
-      const from = childMap[oldValue] ?? [];
-      const to = [...(childMap[v] ?? [])];
-      for (const x of from) if (!to.includes(x)) to.push(x);
-      childMap[v] = to;
-      if (!stillThere) delete childMap[oldValue];
-      next[child.key] = { valueMap: childMap };
+    for (const [oldValue, v] of renames) {
+      const stillThere = valuesOf(fieldsSchema, { ...draftConfig, [field.key]: next[field.key] }, field).includes(v);
+      for (const child of children) {
+        const childEntry = (next[child.key] ?? draftConfig[child.key]);
+        const childMap = childEntry && "valueMap" in childEntry ? { ...childEntry.valueMap } : {};
+        const from = childMap[oldValue] ?? [];
+        const to = [...(childMap[v] ?? [])];
+        for (const x of from) if (!to.includes(x)) to.push(x);
+        childMap[v] = to;
+        if (!stillThere) delete childMap[oldValue];
+        next[child.key] = { valueMap: childMap };
+      }
     }
     onChange(next);
+  }
+
+  /** Stage 42a B3 (AC1/AC3/AC5): one pick, or Add all, written into the draft as plain strings (same shape as typed values). */
+  function doPick(groupKey: string | null, pickList: string[]) {
+    setErrors({});
+    const { list: newList, renames } = applyPicks(listFor(draftConfig, field, groupKey), pickList, isCodeField);
+    writeList(groupKey, newList, renames);
   }
 
   function suggestionsFor(list: string[]): string[] {
@@ -204,6 +238,8 @@ export function AttributeStepEditor({
   function renderChip(groupKey: string | null, value: string) {
     const isEditing = editingChip?.groupKey === groupKey && editingChip.value === value;
     const isHit = Boolean(q) && value.toLowerCase().includes(q);
+    // Stage 42a B3 (G6): a chip of the last Matches field stands for a missing combination when one maps to it.
+    const combo = field.key === comboKey ? comboFor(combos, field, groupKey, value) : null;
 
     if (isEditing) {
       return (
@@ -244,7 +280,7 @@ export function AttributeStepEditor({
         className={`relative inline-flex items-center gap-0.5 rounded-lg border bg-bg-white py-1 pl-2.5 pr-1 text-[13.5px] font-semibold text-text-body ${
           isHit
             ? "border-[#D9B25F] shadow-[0_0_0_3px_var(--color-status-pending-bg)]"
-            : field.inventoryLinked && missingValues.includes(value)
+            : (field.inventoryLinked && missingValues.includes(value)) || combo
               ? "border-[#F3B8B2]"
               : "border-border"
         }`}
@@ -279,7 +315,71 @@ export function AttributeStepEditor({
         {field.inventoryLinked && missingValues.includes(value) && (
           <InventoryBadge value={value} canAdd={canAddInventory} onAdd={onAddInventory} />
         )}
+        {combo && <InventoryBadge value={comboLabel(combo)} canAdd={canAddInventory} onAdd={() => onAddCombo(combo)} />}
       </span>
+    );
+  }
+
+  /** Stage 42a B3 (M2 option A, Q-D87): the From Inventory row under a list. Same picks under every parent value. */
+  function renderPicks(groupKey: string | null, list: string[]) {
+    const all = picks ?? [];
+    const n = addableCount(list, all, isCodeField);
+    return (
+      <div
+        role="group"
+        aria-label={`From Inventory${groupKey === null ? "" : ` for ${parent?.label ?? ""} ${groupKey}`}`}
+        className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-dashed border-border pt-2.5"
+      >
+        <span className="inline-flex items-center gap-1 text-[11.5px] font-extrabold text-status-shipped-text">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 8l-9-5-9 5 9 5 9-5z" />
+            <path d="M3 8v8l9 5 9-5V8" />
+            <path d="M12 13v8" />
+          </svg>
+          From Inventory
+        </span>
+        <span className="w-1" />
+        {all.length === 0 && <span className="text-xs font-semibold text-text-muted">No active items</span>}
+        {all.map((p) =>
+          pickStatus(list, p, isCodeField) === "added" ? (
+            <button
+              key={p}
+              type="button"
+              disabled
+              aria-label={`${p}, added`}
+              className="inline-flex h-7 cursor-not-allowed items-center gap-1 rounded-md border border-border bg-bg-subtle px-2 text-xs font-bold text-text-muted"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M5 12l5 5L20 7" />
+              </svg>
+              <span className="max-w-[260px] truncate">{p}</span>
+              <span className="text-[11px] font-semibold">Added</span>
+            </button>
+          ) : (
+            <button
+              key={p}
+              type="button"
+              onClick={() => doPick(groupKey, [p])}
+              aria-label={`Add ${p}`}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-dashed border-primary-soft bg-bg-white px-2 text-xs font-bold text-primary-dark hover:border-solid hover:bg-primary-softer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              <span aria-hidden="true">+</span>
+              <span className="max-w-[260px] truncate">{p}</span>
+            </button>
+          ),
+        )}
+        <span className="flex-1" />
+        {all.length > 0 && (
+          <button
+            type="button"
+            disabled={n === 0}
+            onClick={() => doPick(groupKey, all)}
+            className="bg-transparent p-0.5 text-[12.5px] font-bold text-primary-dark hover:underline disabled:cursor-not-allowed disabled:text-text-muted disabled:no-underline"
+          >
+            {n > 0 ? `Add all (${n})` : "Add all"}
+          </button>
+        )}
+      </div>
     );
   }
 
@@ -325,6 +425,7 @@ export function AttributeStepEditor({
         {errors[groupInputKeyStr] && (
           <div className="mt-1.5 text-[11.5px] font-bold text-status-failed-text">{errors[groupInputKeyStr]}</div>
         )}
+        {field.inventoryLinked && picks !== null && renderPicks(groupKey, list)}
       </>
     );
   }

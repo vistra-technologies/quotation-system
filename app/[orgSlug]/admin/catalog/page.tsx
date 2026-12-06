@@ -22,6 +22,10 @@ interface ComponentTypeRow {
   inventoryLinkCodes?: string[];
   /** Stage 37 Q1: linked fields that are Matches row keys (combination fields, skipped by the per-code check). */
   inventoryMatchLinkedKeys?: string[];
+  /** Stage 42a B3 (G2): picks per linked field, the distinct Matches rows and the active set's exactKeys (null = none). */
+  inventoryPicks?: Record<string, string[]>;
+  inventoryMatchRows?: Array<{ active: boolean; rows: Record<string, string> }>;
+  inventoryExactKeys?: string[][] | null;
 }
 
 // ─── Page ────────────────────────────────────────────────────────────────────
@@ -87,6 +91,9 @@ export default async function FieldValuesPage({
     fieldOptionsConfig: ct.fieldOptionsConfig ?? ({} as FieldOptionsConfig),
     inventoryLinkCodes: ct.inventoryLinkCodes ?? [],
     inventoryMatchLinkedKeys: ct.inventoryMatchLinkedKeys ?? [],
+    inventoryPicks: ct.inventoryPicks ?? {},
+    inventoryMatchRows: ct.inventoryMatchRows ?? [],
+    inventoryExactKeys: ct.inventoryExactKeys ?? null,
   }));
   // Quick-add needs MANAGE_PRICING (enforced by POST …/inventory); without it the tag still shows.
   const canAddInventory = me.adminPermissions.includes("MANAGE_PRICING");

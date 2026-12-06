@@ -419,3 +419,93 @@ export function nodePreview(schema: FieldEntry[], config: FieldOptionsConfig, f:
   }
   return vals.join(" · ");
 }
+
+// ─── Stage 42a B3: "From Inventory" picks (M2 / Q-D87) ───────────────────────────────────────────
+
+export type PickStatus = "added" | "replace" | "add";
+
+/**
+ * One pick against one list. Exact (trimmed) match: added. A match that differs only in case: added for a Matches
+ * value ("existing wins", disabled), but `replace` for a CODE field (Q-D89 default, G4): the inventory spelling
+ * replaces the typed one in place. Otherwise `add`. This is the only place the case rule lives.
+ */
+export function pickStatus(list: readonly string[], pick: string, isCode: boolean): PickStatus {
+  const p = pick.trim();
+  if (list.some((x) => x.trim() === p)) return "added";
+  const lower = p.toLowerCase();
+  if (list.some((x) => x.trim().toLowerCase() === lower)) return isCode ? "replace" : "added";
+  return "add";
+}
+
+/** Apply picks to one list: appends the missing, swaps a case-variant in place. `renames` = [typed, inventory] pairs. */
+export function applyPicks(
+  list: readonly string[],
+  picks: readonly string[],
+  isCode: boolean,
+): { list: string[]; renames: Array<[string, string]> } {
+  let next = [...list];
+  const renames: Array<[string, string]> = [];
+  for (const raw of picks) {
+    const pick = raw.trim();
+    if (!pick) continue;
+    const status = pickStatus(next, pick, isCode);
+    if (status === "add") next = [...next, pick];
+    else if (status === "replace") {
+      const i = next.findIndex((x) => x.trim().toLowerCase() === pick.toLowerCase());
+      renames.push([next[i], pick]);
+      next = next.map((x, j) => (j === i ? pick : x));
+    }
+  }
+  return { list: next, renames };
+}
+
+/** Add one pick (see `applyPicks`). */
+export function applyPick(list: readonly string[], pick: string, isCode: boolean) {
+  return applyPicks(list, [pick], isCode);
+}
+
+/** The "Add all (N)" count: picks that are not already Added. */
+export function addableCount(list: readonly string[], picks: readonly string[], isCode: boolean): number {
+  return picks.filter((p) => pickStatus(list, p, isCode) !== "added").length;
+}
+
+/** The last Matches field in schema order (the field the combination badge and count attach to), or null. */
+export function lastMatchKey(fields: readonly FieldEntry[], matchKeys: ReadonlySet<string>): string | null {
+  let last: string | null = null;
+  for (const f of fields) if (matchKeys.has(f.key) && (f.type === "dropdown" || f.type === "radio")) last = f.key;
+  return last;
+}
+
+/** Label of one missing combination, values in schema order: `TST2, 13`. */
+export function comboLabel(combo: Readonly<Record<string, string>>): string {
+  return Object.values(combo).join(", ");
+}
+
+/**
+ * G5: merge the missing combinations into the per-field issues map under the last Matches field, so the header pill,
+ * the tree tag and the editor pill count them with the existing code (`missingCount`, `offenderKeys`).
+ */
+export function withCombinationIssues(
+  issues: Record<string, string[]>,
+  lastKey: string | null,
+  combos: ReadonlyArray<Readonly<Record<string, string>>>,
+): Record<string, string[]> {
+  if (!lastKey || combos.length === 0) return issues;
+  return { ...issues, [lastKey]: [...(issues[lastKey] ?? []), ...combos.map(comboLabel)] };
+}
+
+/**
+ * G6: the first missing combination a chip stands for: `[field] = value` and, when the field has a parent,
+ * `[parent] = groupKey`. Null = no badge.
+ */
+export function comboFor(
+  combos: ReadonlyArray<Readonly<Record<string, string>>>,
+  field: Pick<FieldEntry, "key" | "dependsOn">,
+  groupKey: string | null,
+  value: string,
+): Record<string, string> | null {
+  const hit = combos.find(
+    (c) => c[field.key] === value && (!field.dependsOn || groupKey === null || c[field.dependsOn] === groupKey),
+  );
+  return hit ? { ...hit } : null;
+}
