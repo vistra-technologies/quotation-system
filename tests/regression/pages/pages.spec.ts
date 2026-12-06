@@ -3275,7 +3275,7 @@ test.describe("Stage 42b B2: main-contractor block, autofill and copy, Test Org"
   const TO = (run: RunState, p: string) => orgApi(run.testOrg.slug, p);
   /** Open a form page; wait for the streamed Suspense copy to be swapped out, so each id is unique (strict locators). */
   const openForm = async (page: import("@playwright/test").Page, run: RunState, rel: string) => {
-    await openForm(page, run, rel);
+    await page.goto(orgTarget(run, rel));
     await expect(page.locator("#mainContractorName")).toHaveCount(1);
   };
   const pickCompany = async (page: import("@playwright/test").Page, name: string) => {
