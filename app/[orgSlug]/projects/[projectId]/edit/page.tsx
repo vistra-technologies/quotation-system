@@ -1,5 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
+import { mcValuesFrom } from "@/lib/main-contractor-fill";
 import { orgHref } from "@/lib/orgHref";
 import { fetchProjectDetail } from "../_project-fetch";
 import { EditProjectForm } from "./edit-project-form";
@@ -95,7 +96,7 @@ export default async function ProjectEditPage({
           initialSubmissionDate={project.submissionDate ? project.submissionDate.split("T")[0] : null}
           initialProjectDeadline={project.projectDeadline ? project.projectDeadline.split("T")[0] : null}
           initialProjectBudget={project.projectBudget}
-          initialMainContractor={project}
+          initialMainContractor={mcValuesFrom(project)}
           initialInteriorContractorName={project.interiorContractorName}
           initialMainConsultantName={project.mainConsultantName}
           initialInteriorConsultantName={project.interiorConsultantName}

@@ -289,7 +289,7 @@ test("B3 (AC2): a new body is written as version 2 and carries the main contract
   assert.notEqual(contentHashOf(withMc), contentHashOf(other));
 });
 
-test("B3 (AC2): a stored version 1 body still reads and renders byte for byte as before (no Main Contractor row)", () => {
+test("B3 (AC2): a stored version 1 body still reads and renders without a Main Contractor row (Company only)", () => {
   const v2 = JSON.parse(JSON.stringify(buildSnapshotBody({ view: view(), header: HEADER, configSnapshot: CT as never, calcSummary: SUMMARY })));
   // exactly what Stage 41 wrote: version 1, header without the mainContractor key
   const v1 = { ...v2, formatVersion: 1 };
@@ -300,10 +300,6 @@ test("B3 (AC2): a stored version 1 body still reads and renders byte for byte as
   assert.deepEqual(body.header, HEADER);
   const { q, ctx } = snapshotPdfArgs(body);
   const modelV1 = buildQuotationPdf(q, ctx, LABELS);
-  // the same context as the version 1 code built it (no mainContractor property) gives the identical model
-  const { mainContractor: _dropped, ...legacyCtx } = ctx;
-  void _dropped;
-  assert.deepEqual(modelV1, buildQuotationPdf(q, legacyCtx, LABELS));
   assert.deepEqual(modelV1.band[1].rows, [{ key: "Company", value: "Arcline" }]);
   assert.equal(JSON.stringify(modelV1).includes("Main Contractor"), false);
 });

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { internalFetch } from "@/lib/internal-fetch";
+import { mcValuesFrom } from "@/lib/main-contractor-fill";
 import { orgHref } from "@/lib/orgHref";
 import { EditInquiryForm } from "./edit-inquiry-form";
 
@@ -122,7 +123,7 @@ export default async function EditInquiryPage({
         initialSubmissionDate={toDateInput(inquiry.submissionDate)}
         initialProjectDeadline={toDateInput(inquiry.projectDeadline)}
         initialProjectBudget={inquiry.projectBudget}
-        initialMainContractor={inquiry}
+        initialMainContractor={mcValuesFrom(inquiry)}
         initialInteriorContractorName={inquiry.interiorContractorName}
         initialMainConsultantName={inquiry.mainConsultantName}
         initialInteriorConsultantName={inquiry.interiorConsultantName}
