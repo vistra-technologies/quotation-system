@@ -2,11 +2,8 @@
 
 import { useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
-import {
-  DETAIL_EMAIL_MAX_LENGTH,
-  DETAIL_TEXT_MAX_LENGTH,
-  isValidEmailShape,
-} from "@/lib/company-details";
+import { DETAIL_EMAIL_MAX_LENGTH, DETAIL_TEXT_MAX_LENGTH } from "@/lib/company-details";
+import { DETAIL_KEYS, isEmailInvalid, type DetailKey, type DetailValues } from "./_company-fields";
 
 /**
  * Shared pieces of the external company detail and create pages (Stage 42b B1, mockup M3 option A, Q-D90):
@@ -207,32 +204,6 @@ export function TextInput({
 }
 
 // ─── The 8 contact and billing fields (Q-D79, S42b-1) ────────────────────────
-
-/** End Client order: contact, phone, email, tax number, then the address. */
-export const DETAIL_KEYS = [
-  "contactName",
-  "phone",
-  "email",
-  "taxNumber",
-  "addressLine1",
-  "addressLine2",
-  "city",
-  "state",
-] as const;
-export type DetailKey = (typeof DETAIL_KEYS)[number];
-export type DetailValues = Record<DetailKey, string>;
-
-export function toDetailValues(src: Partial<Record<DetailKey, string | null>>): DetailValues {
-  const out = {} as DetailValues;
-  for (const k of DETAIL_KEYS) out[k] = src[k] ?? "";
-  return out;
-}
-
-/** S42b-5: the email shape is checked only when the field is filled. */
-export function isEmailInvalid(email: string): boolean {
-  const v = email.trim();
-  return v !== "" && !isValidEmailShape(v);
-}
 
 function useDetailLabels(): Record<DetailKey, string> {
   const t = useTranslations("externalCompanies");

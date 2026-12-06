@@ -14,10 +14,8 @@ import {
   Section,
   SPIN,
   TextInput,
-  isEmailInvalid,
-  toDetailValues,
-  type DetailValues,
 } from "../_company-ui";
+import { isEmailInvalid, toDetailValues, type DetailValues } from "../_company-fields";
 
 interface CreateExternalCompanyFormProps {
   orgSlug: string;

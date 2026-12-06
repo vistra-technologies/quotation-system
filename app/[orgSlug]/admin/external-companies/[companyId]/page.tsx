@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { internalFetch } from "@/lib/internal-fetch";
 import { orgHref } from "@/lib/orgHref";
 import { EditExternalCompanyForm } from "./edit-external-company-form";
-import { toDetailValues, type DetailKey } from "../_company-ui";
+import { toDetailValues, type DetailKey } from "../_company-fields";
 
 // Always render live — reads session cookie and DB.
 export const dynamic = "force-dynamic";

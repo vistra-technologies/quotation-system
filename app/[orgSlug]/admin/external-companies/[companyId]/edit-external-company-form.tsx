@@ -11,7 +11,6 @@ import { updateExternalCompany } from "../actions";
 import {
   BTN_P,
   BTN_S,
-  DETAIL_KEYS,
   DetailInputRows,
   DetailReadRows,
   PENCIL,
@@ -20,10 +19,8 @@ import {
   Section,
   SPIN,
   TextInput,
-  isEmailInvalid,
-  type DetailKey,
-  type DetailValues,
 } from "../_company-ui";
+import { DETAIL_KEYS, isEmailInvalid, type DetailKey, type DetailValues } from "../_company-fields";
 
 interface BaseValues {
   name: string;
