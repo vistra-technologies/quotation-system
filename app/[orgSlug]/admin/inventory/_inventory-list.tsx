@@ -23,8 +23,13 @@ import { priceIn } from "@/lib/inventory-prices";
 import { formatPriceAmount } from "@/lib/price-format";
 import { packLabel } from "@/lib/units";
 import { deleteInventoryItem } from "./actions";
+import { ImportDialog } from "./_import-dialog";
+import type { ImportApplied } from "./_import-dialog";
 import { InventoryItemDrawer } from "./_item-drawer";
-import type { DrawerTarget } from "./_item-drawer";
+import type { DrawerFormulaSet, DrawerTarget } from "./_item-drawer";
+import { MoreMenu } from "./_more-menu";
+import { apiErrorMessage } from "@/lib/api-error-message";
+import { exportFileName } from "@/lib/inventory-import-ui";
 import { AlsoMatchedBy, InfoTip } from "./_parts";
 import { ACTIVE_BADGE, C, INACTIVE_BADGE, UNASSIGNED_BADGE } from "./_styles";
 
@@ -38,6 +43,8 @@ interface InventoryListProps {
   initialUnpriced?: boolean;
   /** Organization.defaultCurrency: the one currency the list shows (Q-D24, Q-D30). */
   defaultCurrency: string;
+  /** The active formula set for the drawer's "Not billed" note (S42a-12); null when the org has none. */
+  formulaSet?: DrawerFormulaSet | null;
 }
 
 const PLUS = (
@@ -88,7 +95,7 @@ const SORT_NONE = (
  * counts, search plus Active/Inactive chips, a sortable table (Part groups inside a type tab) and the modal
  * item drawer. Filtering, grouping and sorting are the pure functions of `lib/inventory-list`.
  */
-export function InventoryList({ items, types, orgSlug, initialTab = "all", initialUnpriced = false, defaultCurrency }: InventoryListProps) {
+export function InventoryList({ items, types, orgSlug, initialTab = "all", initialUnpriced = false, defaultCurrency, formulaSet = null }: InventoryListProps) {
   const t = useTranslations("inventory");
   const [tab, setTab] = useState<string>(initialTab);
   const [q, setQ] = useState("");
@@ -102,6 +109,10 @@ export function InventoryList({ items, types, orgSlug, initialTab = "all", initi
   const toast = useToast();
   const router = useRouter();
   const newButtonRef = useRef<HTMLButtonElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const [importPick, setImportPick] = useState<{ file: File; n: number } | null>(null);
+  const [exporting, setExporting] = useState(false);
   // The row that opened the drawer, kept while the drawer switches to other items (focus returns here on close).
   const openerIdRef = useRef<string | null>(null);
 
@@ -142,6 +153,79 @@ export function InventoryList({ items, types, orgSlug, initialTab = "all", initi
     }
     return newButtonRef.current;
   }
+  /** Export (S42a-4): GET inventory/export, saved through a temporary anchor under the server's file name. */
+  async function exportInventory() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const res = await fetch(`/api/v1/orgs/${orgSlug}/inventory/export`);
+      if (!res.ok) {
+        const body: unknown = await res.json().catch(() => null);
+        toast.show(apiErrorMessage(body, t("exportFailed")), "error");
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = exportFileName(res.headers.get("Content-Disposition"), orgSlug, new Date());
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.show(t("exportFailed"), "error");
+    } finally {
+      setExporting(false);
+    }
+  }
+  function onImportApplied(r: ImportApplied) {
+    setImportPick(null);
+    toast.show(t("importApplied", { created: r.created, updated: r.updated, deactivated: r.deactivated }));
+    router.refresh();
+  }
+  const header = (
+    <PageHeader
+      onNew={() => openDrawer({ kind: "new" })}
+      buttonRef={newButtonRef}
+      menu={
+        <MoreMenu
+          buttonRef={moreButtonRef}
+          exporting={exporting}
+          onExport={() => void exportInventory()}
+          onImport={() => importInputRef.current?.click()}
+        />
+      }
+    />
+  );
+  const importParts = (
+    <>
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".json,application/json"
+        data-testid="inventory-import-file"
+        className="hidden"
+        tabIndex={-1}
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (f) setImportPick((p) => ({ file: f, n: (p?.n ?? 0) + 1 }));
+        }}
+      />
+      {importPick ? (
+        <ImportDialog
+          key={importPick.n}
+          file={importPick.file}
+          orgSlug={orgSlug}
+          types={types}
+          onClose={() => setImportPick(null)}
+          onApplied={onImportApplied}
+          getRestoreTarget={() => moreButtonRef.current}
+        />
+      ) : null}
+    </>
+  );
   function confirmDelete() {
     if (!deleteTarget) return;
     const formData = new FormData();
@@ -161,7 +245,7 @@ export function InventoryList({ items, types, orgSlug, initialTab = "all", initi
   if (items.length === 0) {
     return (
       <>
-        <PageHeader onNew={() => openDrawer({ kind: "new" })} buttonRef={newButtonRef} />
+        {header}
         <div className="rounded-sm border border-dashed border-border-strong bg-bg-white px-8 py-[52px] text-center">
           {BOX}
           <p className="mb-3.5 text-[15px] font-extrabold text-text-heading">{t("emptyTitle")}</p>
@@ -181,8 +265,10 @@ export function InventoryList({ items, types, orgSlug, initialTab = "all", initi
             onClose={() => setDrawer(null)}
             onOpenItem={(id) => setDrawer({ kind: "item", id })}
             getRestoreTarget={restoreTarget}
+            formulaSet={formulaSet}
           />
         ) : null}
+        {importParts}
         <Toast {...toast} />
       </>
     );
@@ -303,7 +389,7 @@ export function InventoryList({ items, types, orgSlug, initialTab = "all", initi
   return (
     <>
       <LoadingOverlay visible={isPending} />
-      <PageHeader onNew={() => openDrawer({ kind: "new" })} buttonRef={newButtonRef} />
+      {header}
 
       <div role="tablist" aria-label={t("tabsLabel")} className="mb-3.5 flex overflow-x-auto border-b border-border">
         {tabs.map(([id, label]) => {
@@ -436,8 +522,11 @@ export function InventoryList({ items, types, orgSlug, initialTab = "all", initi
           onClose={() => setDrawer(null)}
           onOpenItem={(id) => setDrawer({ kind: "item", id })}
           getRestoreTarget={restoreTarget}
+          formulaSet={formulaSet}
+          onDuplicate={(id) => setDrawer({ kind: "new", from: id })}
         />
       ) : null}
+      {importParts}
 
       <ConfirmDialog
         isOpen={deleteTarget !== null}
@@ -454,15 +543,18 @@ export function InventoryList({ items, types, orgSlug, initialTab = "all", initi
   );
 }
 
-function PageHeader({ onNew, buttonRef }: { onNew: () => void; buttonRef: React.RefObject<HTMLButtonElement | null> }) {
+function PageHeader({ onNew, buttonRef, menu }: { onNew: () => void; buttonRef: React.RefObject<HTMLButtonElement | null>; menu: React.ReactNode }) {
   const t = useTranslations("inventory");
   return (
     <div className="mb-5 flex items-center justify-between gap-4">
       <h1 className="text-2xl font-extrabold tracking-tight text-text-heading">{t("pageTitle")}</h1>
-      <button ref={buttonRef} type="button" onClick={onNew} className={C.btnP}>
-        {PLUS}
-        {t("newItem")}
-      </button>
+      <div className="flex items-center gap-2">
+        {menu}
+        <button ref={buttonRef} type="button" onClick={onNew} className={C.btnP}>
+          {PLUS}
+          {t("newItem")}
+        </button>
+      </div>
     </div>
   );
 }

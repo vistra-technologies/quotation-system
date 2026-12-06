@@ -38,3 +38,18 @@ test("no inventory string contains U+2013, U+2014 or a spaced hyphen separator",
 test("unit labels (lib/units) are dash free too", () => {
   for (const u of MEASUREMENT_UNITS) assert.ok(!/[–—]/.test(u.label) && !/ - /.test(u.label), u.label);
 });
+
+test("Stage 42a B2: the import, export, Duplicate and Not billed copy exists and is dash free", () => {
+  const keys = new Set(inventory.map(([p]) => p));
+  for (const k of [
+    "moreActions", "menuExport", "menuImport", "importTitle", "importTabAdded", "importTabChanged", "importTabNotInFile",
+    "importTabDeactivated", "importTabErrors", "importAffectsBilling", "importSwitch", "importSwitchTip", "importFixErrors",
+    "importApply", "importPreviewAgain", "importTooLarge", "importNotExport", "importTooMany", "importStale",
+    "importApplyFailed", "importApplied", "duplicate", "notBilledTitle", "notBilledNeeds", "notBilledMissing", "notBilledUnused",
+  ]) {
+    assert.ok(keys.has(`inventory.${k}`), k);
+  }
+  const text = Object.fromEntries(inventory.map(([p, v]) => [p, v]));
+  assert.equal(text["inventory.importTooLarge"], "This file is larger than 2 MB.");
+  assert.equal(text["inventory.importNotExport"], "This file is not an inventory export.");
+});

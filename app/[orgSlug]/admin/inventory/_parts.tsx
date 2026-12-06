@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "next-intl";
+import type { BillGap } from "@/lib/inventory-exact-note";
 import type { ListItem } from "@/lib/inventory-list";
 
 /** Small pieces shared by the Inventory list and the item drawer (view and edit). */
@@ -68,6 +69,35 @@ export function DRow({ label, children }: { label: React.ReactNode; children: Re
     <div className="flex items-baseline justify-between gap-4 border-b border-border py-2.5 last:border-b-0">
       <dt className="text-[13px] text-text-muted">{label}</dt>
       <dd className="text-right text-[13px] font-semibold text-text-heading">{children}</dd>
+    </div>
+  );
+}
+
+export const WARN_ICON = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+    <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01" />
+  </svg>
+);
+
+/**
+ * The "Not billed" note under Matches (M1 option A, S42a-12, drawer only): the active formula set accepts none of this
+ * item's Matches row key sets. `setLabel` is the set's name and version ("Cloisons v6"); `labelOf` maps a field key
+ * to the type's field label.
+ */
+export function NotBilledNote({ gap, setLabel, labelOf }: { gap: BillGap; setLabel: string; labelOf: (key: string) => string }) {
+  const t = useTranslations("inventory");
+  const list = (keys: string[], sep: string) => keys.map(labelOf).join(sep);
+  return (
+    <div role="note" className="mt-2.5 flex items-start gap-2 rounded-sm border border-status-pending-border bg-status-pending-bg px-3 py-2.5 text-xs text-status-pending-text">
+      <span className="mt-px">{WARN_ICON}</span>
+      <div>
+        <p className="font-extrabold">{t("notBilledTitle")}</p>
+        <p className="mt-0.5 font-semibold">
+          {t("notBilledNeeds", { set: setLabel, keys: list(gap.ex, " and ") })}
+          {gap.missing.length > 0 ? ` ${t("notBilledMissing", { keys: list(gap.missing, ", ") })}` : ""}
+          {gap.extra.length > 0 ? ` ${t("notBilledUnused", { keys: list(gap.extra, ", ") })}` : ""}
+        </p>
+      </div>
     </div>
   );
 }

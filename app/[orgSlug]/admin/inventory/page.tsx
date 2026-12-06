@@ -7,6 +7,7 @@ import type { StoredPrice } from "@/lib/inventory-prices";
 import type { FieldEntry } from "@/lib/types/field-entry";
 import type { FieldOptionsConfig } from "@/lib/types/field-options-config";
 import { InventoryList } from "./_inventory-list";
+import type { DrawerFormulaSet } from "./_item-drawer";
 
 // Always render live: reads session cookie and DB.
 export const dynamic = "force-dynamic";
@@ -54,9 +55,14 @@ export default async function InventoryPage({
     redirect(await orgHref(orgSlug, "/login"));
   }
 
-  const apiItems: ApiItem[] = inventoryRes.ok
-    ? ((await inventoryRes.json()) as { items: ApiItem[] }).items
-    : [];
+  const inventoryBody = inventoryRes.ok
+    ? ((await inventoryRes.json()) as { items: ApiItem[]; formulaSet?: { name: string; version: number; exactKeys: Record<string, string[][]> } | null })
+    : null;
+  const apiItems: ApiItem[] = inventoryBody?.items ?? [];
+  // Stage 42a B2 (D1): the active set for the drawer's "Not billed" note; null (no set assigned) means no note.
+  const formulaSet: DrawerFormulaSet | null = inventoryBody?.formulaSet
+    ? { label: `${inventoryBody.formulaSet.name} v${inventoryBody.formulaSet.version}`, exactKeys: inventoryBody.formulaSet.exactKeys }
+    : null;
   // Stage 38: the list shows the org's default currency only (Q-D24); /me carries it for every user.
   const me = meRes.ok ? ((await meRes.json()) as { orgDefaultCurrency?: unknown }) : null;
   const defaultCurrency = resolveDefaultCurrency(null, me?.orgDefaultCurrency);
@@ -95,5 +101,5 @@ export default async function InventoryPage({
   const priceValue = Array.isArray(priceParam) ? priceParam[0] : priceParam;
   const initialUnpriced = priceValue === "unpriced";
 
-  return <InventoryList items={items} types={types} orgSlug={orgSlug} initialTab={initialTab} initialUnpriced={initialUnpriced} defaultCurrency={defaultCurrency} />;
+  return <InventoryList items={items} types={types} orgSlug={orgSlug} initialTab={initialTab} initialUnpriced={initialUnpriced} defaultCurrency={defaultCurrency} formulaSet={formulaSet} />;
 }

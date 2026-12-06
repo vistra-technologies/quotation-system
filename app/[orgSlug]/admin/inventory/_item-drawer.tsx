@@ -16,6 +16,7 @@ import {
 } from "@/lib/inventory-draft";
 import type { DraftRow, ItemDraft } from "@/lib/inventory-draft";
 import { apiErrorMessage } from "@/lib/api-error-message";
+import { billGap } from "@/lib/inventory-exact-note";
 import { alsoMatchedBy, partLabelOf } from "@/lib/inventory-list";
 import type { ListItem, ListType } from "@/lib/inventory-list";
 import { readMatchRows } from "@/lib/inventory-matches";
@@ -30,7 +31,7 @@ import type { PriceDraft } from "@/lib/inventory-prices";
 import { packLabel, unitSymbol } from "@/lib/units";
 import { DrawerShell } from "./_drawer-shell";
 import { ItemForm } from "./_item-form";
-import { AlsoMatchedBy, DRow, InfoTip } from "./_parts";
+import { AlsoMatchedBy, DRow, InfoTip, NotBilledNote } from "./_parts";
 import { PricesEdit, PricesView } from "./_prices";
 import { ACTIVE_BADGE, C, INACTIVE_BADGE, UNASSIGNED_BADGE } from "./_styles";
 
@@ -44,7 +45,16 @@ import { ACTIVE_BADGE, C, INACTIVE_BADGE, UNASSIGNED_BADGE } from "./_styles";
  * is the item request (POST or PATCH) followed by one `PUT .../prices` when the price rows changed (B2-2).
  */
 
-export type DrawerTarget = { kind: "item"; id: string } | { kind: "new" };
+/** `from` (new only): Duplicate (S42a-8), a new item prefilled from that item, code blank, no prices. */
+export type DrawerTarget = { kind: "item"; id: string } | { kind: "new"; from?: string };
+
+/** The active formula set as the drawer reads it (page.tsx builds it from GET inventory `formulaSet`, D1). */
+export interface DrawerFormulaSet {
+  /** Name and version, for example "Cloisons v6". */
+  label: string;
+  /** ComponentType code to the `exactKeys` lists. */
+  exactKeys: Record<string, string[][]>;
+}
 
 interface ItemDrawerProps {
   target: DrawerTarget;
@@ -61,6 +71,10 @@ interface ItemDrawerProps {
   getRestoreTarget?: () => HTMLElement | null;
   /** Catalog quick-add (B3-D2/D3): open a new item with the type, Part and Code prefilled and locked. */
   prefill?: { typeId: string; partKey: string; code: string };
+  /** The org's active formula set for the "Not billed" note (S42a-12); null or omitted = no note. */
+  formulaSet?: DrawerFormulaSet | null;
+  /** Shows the view mode footer's Duplicate button; the Catalog opener omits it. */
+  onDuplicate?: (id: string) => void;
 }
 
 type Confirm = { kind: "discard"; then: () => void } | { kind: "type"; typeId: string } | null;
@@ -68,6 +82,13 @@ type Confirm = { kind: "discard"; then: () => void } | { kind: "type"; typeId: s
 const CLOSE_ICON = (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-3.5 w-3.5" aria-hidden="true">
     <path d="M18 6 6 18M6 6l12 12" />
+  </svg>
+);
+
+const COPY_ICON = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5 shrink-0" aria-hidden="true">
+    <rect x="9" y="9" width="12" height="12" rx="2" />
+    <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
   </svg>
 );
 
@@ -82,21 +103,26 @@ export function InventoryItemDrawer({
   onSaved,
   getRestoreTarget,
   prefill,
+  formulaSet,
+  onDuplicate,
 }: ItemDrawerProps) {
   const t = useTranslations("inventory");
   const titleId = useId();
   const isNew = target.kind === "new";
-  const targetKey = target.kind === "item" ? target.id : "new";
+  const dupFrom = target.kind === "new" && target.from ? (items.find((i) => i.id === target.from) ?? null) : null;
+  const targetKey = target.kind === "item" ? target.id : target.from ? `new:${target.from}` : "new";
   const item = target.kind === "item" ? (items.find((i) => i.id === target.id) ?? null) : null;
   const type = item?.componentTypeId ? types.find((x) => x.id === item.componentTypeId) : undefined;
   const original = useMemo<ItemDraft>(
     () =>
       item
         ? draftFromItem(item)
-        : prefill
+        : dupFrom
+          ? { ...draftFromItem(dupFrom), code: "" }
+          : prefill
           ? { ...blankDraft(), componentTypeId: prefill.typeId, partKey: prefill.partKey, code: prefill.code }
           : blankDraft(),
-    [item, prefill],
+    [item, dupFrom, prefill],
   );
 
   const originalPrices = useMemo<PriceDraft[]>(() => draftsFromPrices(item?.prices, defaultCurrency), [item, defaultCurrency]);
@@ -172,6 +198,9 @@ export function InventoryItemDrawer({
 
   const validation = validateDraft(original, draft, draftType, formMode, types.length);
   const priceProblems = priceIssues(priceDraft);
+  const draftKeys = Object.keys(rowsToMatchObject(draft.rows, draftType));
+  const draftGap = formulaSet && draftType ? billGap(draftKeys, formulaSet.exactKeys[draftType.code]) : null;
+  const labelOfDraft = (key: string) => draftType?.fieldsSchema.find((f) => f.key === key)?.label ?? key;
   const alsoMatched = alsoMatchedBy(
     { id: item?.id ?? "new", active: draft.active, componentTypeId: draft.componentTypeId || null },
     rowsToMatchObject(draft.rows, draftType),
@@ -288,9 +317,10 @@ export function InventoryItemDrawer({
             </div>
           </div>
         ) : (
-          <span id={titleId} className="text-[15px] font-extrabold text-text-heading">
-            {t("drawerNewTitle")}
-          </span>
+          <div id={titleId} className="min-w-0">
+            <span className="text-[15px] font-extrabold text-text-heading">{t("drawerNewTitle")}</span>
+            {dupFrom ? <div className="mt-0.5 text-xs text-text-muted">{t("duplicateCopyOf", { code: dupFrom.code })}</div> : null}
+          </div>
         )}
         <div className="flex shrink-0 items-center gap-2">
           {!editing ? (
@@ -319,10 +349,11 @@ export function InventoryItemDrawer({
             onTypeChange={onTypeChange}
             onRows={(rows: DraftRow[]) => patch({ rows })}
             onOpenItem={(id) => guard(() => onOpenItem(id))}
+            notBilled={draftGap && formulaSet ? <NotBilledNote gap={draftGap} setLabel={formulaSet.label} labelOf={labelOfDraft} /> : null}
             locks={prefill && isNew ? { code: prefill.code !== "", type: true, part: true } : undefined}
           />
         ) : item ? (
-          <ItemView item={item} type={type} items={items} onOpenItem={(id) => guard(() => onOpenItem(id))} />
+          <ItemView item={item} type={type} items={items} formulaSet={formulaSet ?? null} onOpenItem={(id) => guard(() => onOpenItem(id))} />
         ) : null}
         {editing ? (
           <PricesEdit
@@ -346,6 +377,15 @@ export function InventoryItemDrawer({
           />
         ) : null}
       </div>
+
+      {!editing && item && onDuplicate ? (
+        <div className="flex shrink-0 gap-2 border-t border-border bg-bg-card px-5 py-3.5">
+          <button type="button" onClick={() => onDuplicate(item.id)} className={`${C.btnS} flex-1`}>
+            {COPY_ICON}
+            {t("duplicate")}
+          </button>
+        </div>
+      ) : null}
 
       {editing ? (
         <>
@@ -386,11 +426,13 @@ function ItemView({
   item,
   type,
   items,
+  formulaSet,
   onOpenItem,
 }: {
   item: ListItem;
   type: ListType | undefined;
   items: ListItem[];
+  formulaSet: DrawerFormulaSet | null;
   onOpenItem: (id: string) => void;
 }) {
   const t = useTranslations("inventory");
@@ -400,6 +442,7 @@ function ItemView({
   const part = partLabelOf(item, type);
   const labelOf = (key: string) => type?.fieldsSchema.find((f) => f.key === key)?.label ?? key;
   const also = alsoMatchedBy(item, rows, items);
+  const gap = formulaSet && type ? billGap(Object.keys(rows), formulaSet.exactKeys[type.code]) : null;
 
   return (
     <>
@@ -462,6 +505,7 @@ function ItemView({
             <p className="py-1 text-[13px] text-text-muted">{t("matchesNone")}</p>
           )}
           <AlsoMatchedBy others={also} onOpenItem={onOpenItem} />
+          {gap && formulaSet ? <NotBilledNote gap={gap} setLabel={formulaSet.label} labelOf={labelOf} /> : null}
         </section>
       ) : null}
     </>

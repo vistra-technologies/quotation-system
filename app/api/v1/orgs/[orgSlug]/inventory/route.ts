@@ -17,6 +17,7 @@ import {
   InvalidPartKeyError,
   InvalidAttributesError,
 } from "@/lib/data/catalog";
+import { loadActiveFormulaSetInfo } from "@/lib/data/formula-exact-keys";
 import { serializeItemWithPrices } from "@/lib/item-price";
 import { log } from "@/lib/logger";
 import { withRoute } from "@/lib/with-route";
@@ -78,8 +79,10 @@ export const GET = withRoute(
   }
 
   try {
-    const items = await listAllInventoryItems(session);
-    return NextResponse.json({ items: items.map(serializeItemWithPrices) });
+    const [items, setInfo] = await Promise.all([listAllInventoryItems(session), loadActiveFormulaSetInfo(session.organizationId)]);
+    // Stage 42a B2 (D1): the active set's name, version and exactKeys (type code -> key lists) for the drawer's "Not billed" note; null = no set.
+    const formulaSet = setInfo ? { name: setInfo.name, version: setInfo.version, exactKeys: Object.fromEntries(setInfo.exactKeys) } : null;
+    return NextResponse.json({ items: items.map(serializeItemWithPrices), formulaSet });
   } catch (err) {
     log.error("[GET /api/v1/orgs/[orgSlug]/inventory] listAllInventoryItems", { err });
     return apiServerError();

@@ -34,6 +34,8 @@ interface ItemFormProps {
   onTypeChange: (typeId: string) => void;
   onRows: (rows: DraftRow[]) => void;
   onOpenItem: (id: string) => void;
+  /** The "Not billed" note (S42a-12), already built by the drawer from the live draft rows; null = none. */
+  notBilled?: React.ReactNode;
   /** Catalog quick-add: these fields show their prefilled value read-only with a lock (D2, D3). */
   locks?: { code?: boolean; type?: boolean; part?: boolean };
 }
@@ -116,6 +118,7 @@ export function ItemForm({
   onTypeChange,
   onRows,
   onOpenItem,
+  notBilled,
   locks,
 }: ItemFormProps) {
   const t = useTranslations("inventory");
@@ -280,6 +283,7 @@ export function ItemForm({
           </h3>
           <MatchesEditor type={draftType} rows={draft.rows} onChange={onRows} showAll={showAllRowErrors} disabled={saving || !!locks?.type} />
           <AlsoMatchedBy others={alsoMatched} onOpenItem={onOpenItem} />
+          {notBilled}
         </section>
       ) : null}
     </>
