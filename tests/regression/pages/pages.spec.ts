@@ -3273,6 +3273,11 @@ const B2_TYPED_PHONE = "+91 11 1111";
 
 test.describe("Stage 42b B2: main-contractor block, autofill and copy, Test Org", () => {
   const TO = (run: RunState, p: string) => orgApi(run.testOrg.slug, p);
+  /** Open a form page; wait for the streamed Suspense copy to be swapped out, so each id is unique (strict locators). */
+  const openForm = async (page: import("@playwright/test").Page, run: RunState, rel: string) => {
+    await openForm(page, run, rel);
+    await expect(page.locator("#mainContractorName")).toHaveCount(1);
+  };
   const pickCompany = async (page: import("@playwright/test").Page, name: string) => {
     await page.locator("#externalCompanyId").click();
     await page.getByRole("option", { name, exact: true }).click();
@@ -3288,7 +3293,7 @@ test.describe("Stage 42b B2: main-contractor block, autofill and copy, Test Org"
     await withPage({ browser, run }, "admin", undefined, async (o) => {
       const page = o.page;
       const notice = page.getByTestId("mc-notice");
-      await page.goto(orgTarget(run, "/inquiries/new"));
+      await openForm(page, run, "/inquiries/new");
       await expect.poll(() => isHydrated(page.locator("#externalCompanyId"))).toBe(true);
 
       // the block sits inside the Contractor card, with the name first and the tax number tip
@@ -3405,7 +3410,7 @@ test.describe("Stage 42b B2: main-contractor block, autofill and copy, Test Org"
       await expect(page.getByText("—")).toHaveCount(0);
 
       // AC6: the company is set, so the button shows; it fills empty fields only
-      await page.goto(orgTarget(run, `/inquiries/${withCo.id}/edit`));
+      await openForm(page, run, `/inquiries/${withCo.id}/edit`);
       const fill = page.getByRole("button", { name: "Fill from company" });
       await expect.poll(() => isHydrated(fill)).toBe(true);
       await expect(page.locator("#mainContractorName")).toHaveValue("Typed Contractor");
@@ -3428,7 +3433,7 @@ test.describe("Stage 42b B2: main-contractor block, autofill and copy, Test Org"
       await expect(page.getByText(B2_A.contactName)).toBeVisible();
 
       // no company: no button
-      await page.goto(orgTarget(run, `/inquiries/${noCo.id}/edit`));
+      await openForm(page, run, `/inquiries/${noCo.id}/edit`);
       await expect(page.locator("#mainContractorName")).toHaveValue("No Company Contractor");
       await expect(page.getByRole("button", { name: "Fill from company" })).toHaveCount(0);
     });
@@ -3446,7 +3451,7 @@ test.describe("Stage 42b B2: main-contractor block, autofill and copy, Test Org"
     await withPage({ browser, run }, "admin", undefined, async (o) => {
       const page = o.page;
       const notice = page.getByTestId("mc-notice");
-      await page.goto(orgTarget(run, "/projects/new"));
+      await openForm(page, run, "/projects/new");
       await expect.poll(() => isHydrated(page.locator("#externalCompanyId"))).toBe(true);
       await page.locator("#mainContractorPhone").fill(B2_TYPED_PHONE);
       await pickCompany(page, coA.name);
@@ -3468,7 +3473,7 @@ test.describe("Stage 42b B2: main-contractor block, autofill and copy, Test Org"
       await expect(page.getByText("—")).toHaveCount(0);
 
       // Edit Project: the button fills only what the user emptied
-      await page.goto(orgTarget(run, `/projects/${projectId}/edit`));
+      await openForm(page, run, `/projects/${projectId}/edit`);
       const fill = page.getByRole("button", { name: "Fill from company" });
       await expect.poll(() => isHydrated(fill)).toBe(true);
       await page.locator("#mainContractorTaxNumber").fill("");
@@ -3496,7 +3501,7 @@ test.describe("Stage 42b B2: main-contractor block, autofill and copy, Test Org"
     await withPage({ browser, run }, "distributor", undefined, async (o) => {
       const page = o.page;
       for (const rel of ["/inquiries/new", "/projects/new"]) {
-        await page.goto(orgTarget(run, rel));
+        await openForm(page, run, rel);
         await expect(page.locator("#mainContractorContactName")).toHaveValue("Rgr Dist Contact");
         await expect(page.locator("#mainContractorName")).toHaveValue(cur.name);
         await expect(page.locator("#mainContractorPhone")).toHaveValue("+971 4 000 1111");
