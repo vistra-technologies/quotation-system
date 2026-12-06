@@ -135,9 +135,9 @@ export default async function InquiryDetailPage({
     return t("statusConverted");
   }
 
-  /** Format an ISO date string to locale date, or return "—" for null/empty */
-  function formatDate(iso: string | null | undefined): string {
-    if (!iso) return "—";
+  /** Format an ISO date string to locale date, or null (the Field reads "Not set") for null/empty */
+  function formatDate(iso: string | null | undefined): string | null {
+    if (!iso) return null;
     return new Date(iso).toLocaleDateString();
   }
 
@@ -251,7 +251,7 @@ export default async function InquiryDetailPage({
           <Field label={t("colNumber")} value={formattedInquiryNumber} />
           <Field label={t("fieldName")} value={inquiry.name} />
           {/* V5 — format raw budget string (e.g. "1000000" → "10,00,000" for INR) */}
-          <Field label={t("fieldProjectBudget")} value={formatBudget(inquiry.projectBudget, inquiry.currency)} />
+          <Field label={t("fieldProjectBudget")} value={inquiry.projectBudget ? formatBudget(inquiry.projectBudget, inquiry.currency) : null} />
           <Field label={t("fieldCurrency")} value={inquiry.currency} />
           <Field label={t("fieldProjectLocation")} value={inquiry.projectLocation} />
           <Field label={t("fieldSubmissionDate")} value={formatDate(inquiry.submissionDate)} />
