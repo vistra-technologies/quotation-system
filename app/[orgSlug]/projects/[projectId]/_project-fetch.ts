@@ -53,6 +53,14 @@ export interface ProjectDetail {
   projectDeadline: string | null;
   projectBudget: string | null;
   mainContractorName: string | null;
+  mainContractorContactName: string | null;
+  mainContractorPhone: string | null;
+  mainContractorEmail: string | null;
+  mainContractorAddressLine1: string | null;
+  mainContractorAddressLine2: string | null;
+  mainContractorCity: string | null;
+  mainContractorState: string | null;
+  mainContractorTaxNumber: string | null;
   interiorContractorName: string | null;
   mainConsultantName: string | null;
   interiorConsultantName: string | null;

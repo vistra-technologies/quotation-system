@@ -6,6 +6,8 @@ import { useTranslations } from "next-intl";
 import { LoadingOverlay } from "@/components/loading-overlay";
 import { SelectField } from "@/components/select-field";
 import { CompanyDropdown } from "@/components/company-dropdown";
+import { MainContractorFields, MainContractorNotice, useMainContractor } from "@/components/main-contractor";
+import { MAIN_CONTRACTOR_EMAIL_ERROR } from "@/lib/main-contractor-fill";
 import { SUPPORTED_CURRENCIES, resolveDefaultCurrency } from "@/lib/currency";
 import { formatBudget, stripGroupingSeparators } from "@/lib/format-currency";
 import { createProject, type CreateProjectState } from "../actions";
@@ -55,6 +57,8 @@ export function CreateProjectForm({
   const t = useTranslations("projects");
   const [state, formAction, isPending] = useActionState(createProject, initialState);
   const [selectedCompanyId, setSelectedCompanyId] = useState("");
+  // Stage 42b B2: the main-contractor block. An external user's own company prefills it on open (S42b-2).
+  const mc = useMainContractor({ orgSlug, prefillCompanyId: lockedCompany?.id });
 
   // C6: currency defaults to the company's defaultCurrency, else the org default (Stage 38).
   const [selectedCurrency, setSelectedCurrency] = useState<string>(
@@ -160,6 +164,9 @@ export function CreateProjectForm({
                       setSelectedCurrency(newCurrency);
                       // B2 (Stage 20): also reformat the budget with the new currency.
                       reformatBudget(newCurrency);
+                      // Stage 42b B2: fill the still-empty main contractor fields; None clears nothing (Q5).
+                      if (id) mc.fill(id);
+                      else mc.reset();
                     }}
                     noneLabel={t("fieldExternalCompanyNone")}
                     ariaLabel={t("fieldExternalCompany")}
@@ -281,32 +288,21 @@ export function CreateProjectForm({
 
         {/* ── Card 2: Contractor & Consultant Details ──────────────────── */}
         <div className="mb-5 rounded-md border border-border bg-bg-card shadow-card overflow-hidden">
-          <div className="bg-primary-softer px-5 py-3.5">
-            <p className="text-base font-extrabold text-primary-dark">
-              {t("sectionContractorDetails")}
-            </p>
-            <p className="mt-0.5 text-xs font-medium text-text-muted">
-              Contractors and consultants tied to this project
-            </p>
+          <div className="flex items-center gap-3 bg-primary-softer px-5 py-3.5">
+            <div className="min-w-0 flex-1">
+              <p className="text-base font-extrabold text-primary-dark">
+                {t("sectionContractorDetails")}
+              </p>
+              <p className="mt-0.5 text-xs font-medium text-text-muted">
+                Contractors and consultants tied to this project
+              </p>
+            </div>
+            <MainContractorNotice mc={mc} />
           </div>
 
           <div className="p-5">
             <div className="grid grid-cols-1 gap-x-5 sm:grid-cols-2">
-              <div className={fieldCls}>
-                <label htmlFor="mainContractorName" className={labelCls}>
-                  {t("fieldMainContractorName")}
-                  {reqMark}
-                </label>
-                <input
-                  id="mainContractorName"
-                  name="mainContractorName"
-                  type="text"
-                  required
-                  autoComplete="off"
-                  pattern="[A-Za-z0-9 \-]*"
-                  className={inputCls}
-                />
-              </div>
+              <MainContractorFields mc={mc} emailInvalid={state.error === MAIN_CONTRACTOR_EMAIL_ERROR} />
 
               <div className={fieldCls}>
                 <label htmlFor="interiorContractorName" className={labelCls}>

@@ -72,3 +72,14 @@ test("Stage 42b B1: no U+2013 / U+2014 in any externalCompanies string, and empt
   assert.equal(messages.externalCompanies.editAction, "View details");
   assert.equal(messages.externalCompanies.sectionDetails, "Contact and Billing");
 });
+
+// Stage 42b B2 (AC5, Q-D25): the main-contractor block namespace and the block's source files.
+test("no U+2013 / U+2014 in the mainContractor namespace or the block sources", () => {
+  const scanned = strings(messages.mainContractor, "mainContractor");
+  assert.ok(scanned.length >= 15, "the scan found the namespace");
+  assert.deepEqual(scanned.filter(([, v]) => DASH.test(v)).map(([k]) => k), []);
+  const root = path.join(__dirname, "../..");
+  for (const rel of ["components/main-contractor.tsx", "components/main-contractor-read-only.tsx", "lib/main-contractor-fill.ts"]) {
+    assert.ok(!DASH.test(readFileSync(path.join(root, rel), "utf8")), `dash in ${rel}`);
+  }
+});

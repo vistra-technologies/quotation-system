@@ -6,6 +6,8 @@ import { useTranslations } from "next-intl";
 import { LoadingOverlay } from "@/components/loading-overlay";
 import { SelectField } from "@/components/select-field";
 import { SUPPORTED_CURRENCIES } from "@/lib/currency";
+import { FillFromCompanyButton, MainContractorFields, MainContractorNotice, useMainContractor } from "@/components/main-contractor";
+import { MAIN_CONTRACTOR_EMAIL_ERROR, type McKey } from "@/lib/main-contractor-fill";
 import { formatBudget, stripGroupingSeparators } from "@/lib/format-currency";
 import { updateInquiry, type UpdateInquiryState } from "../../actions";
 
@@ -21,7 +23,8 @@ interface EditInquiryFormProps {
   initialSubmissionDate: string | null;
   initialProjectDeadline: string | null;
   initialProjectBudget: string | null;
-  initialMainContractorName: string | null;
+  /** The main contractor name and its 8 detail columns (Stage 42b B2). */
+  initialMainContractor: Partial<Record<McKey, string | null>>;
   initialInteriorContractorName: string | null;
   initialMainConsultantName: string | null;
   initialInteriorConsultantName: string | null;
@@ -68,7 +71,7 @@ export function EditInquiryForm({
   initialSubmissionDate,
   initialProjectDeadline,
   initialProjectBudget,
-  initialMainContractorName,
+  initialMainContractor,
   initialInteriorContractorName,
   initialMainConsultantName,
   initialInteriorConsultantName,
@@ -86,6 +89,8 @@ export function EditInquiryForm({
 }: EditInquiryFormProps) {
   const t = useTranslations("inquiries");
   const [state, formAction, isPending] = useActionState(updateInquiry, initialState);
+  // Stage 42b B2: the company is read-only here, so autofill is the "Fill from company" button (M4 option B).
+  const mc = useMainContractor({ orgSlug, initial: initialMainContractor });
 
   // C6: track selected currency to drive the blur formatter (decision 7).
   // On edit the currency is already set from the saved record; we still need
@@ -285,32 +290,21 @@ export function EditInquiryForm({
             Card 2 — Contractor & Consultant Details
         ═══════════════════════════════════════════════════════════════════ */}
         <div className="mb-6 overflow-hidden rounded-md border border-border bg-bg-card shadow-card">
-          <div className="bg-primary-softer px-5 py-3.5">
-            <h2 className="text-base font-extrabold text-primary-dark">
-              {t("sectionContractorDetails")}
-            </h2>
-            <p className="mt-0.5 text-xs font-medium text-text-muted">
-              Contractors and consultants tied to this project
-            </p>
+          <div className="flex items-center gap-3 bg-primary-softer px-5 py-3.5">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base font-extrabold text-primary-dark">
+                {t("sectionContractorDetails")}
+              </h2>
+              <p className="mt-0.5 text-xs font-medium text-text-muted">
+                Contractors and consultants tied to this project
+              </p>
+            </div>
+            <MainContractorNotice mc={mc} />
+            {externalCompany && <FillFromCompanyButton mc={mc} companyId={externalCompany.id} />}
           </div>
 
           <div className="p-5 grid grid-cols-1 gap-x-5 gap-y-0 sm:grid-cols-2">
-            <div className="flex flex-col gap-1 mb-[14px]">
-              <label htmlFor="mainContractorName" className={labelCls}>
-                {t("fieldMainContractorName")}{" "}
-                <span className="text-status-failed-text font-normal">*</span>
-              </label>
-              <input
-                id="mainContractorName"
-                name="mainContractorName"
-                type="text"
-                required
-                autoComplete="off"
-                pattern="[A-Za-z0-9 \-]*"
-                defaultValue={initialMainContractorName ?? ""}
-                className={inputCls}
-              />
-            </div>
+            <MainContractorFields mc={mc} emailInvalid={state.error === MAIN_CONTRACTOR_EMAIL_ERROR} />
 
             <div className="flex flex-col gap-1 mb-[14px]">
               <label htmlFor="interiorContractorName" className={labelCls}>

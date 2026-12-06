@@ -6,6 +6,11 @@ import { internalFetch } from "@/lib/internal-fetch";
 import { orgHref } from "@/lib/orgHref";
 import { withAction } from "@/lib/with-route";
 import { apiErrorMessage } from "@/lib/api-error-message";
+import {
+  MAIN_CONTRACTOR_EMAIL_ERROR,
+  hasBadMainContractorEmail,
+  readMainContractorDetails,
+} from "@/lib/main-contractor-fill";
 
 // ---------------------------------------------------------------------------
 // createProject
@@ -49,6 +54,12 @@ export const createProject = withAction(
   const getStr = (key: string): string | null =>
     (formData.get(key) as string | null)?.trim() || null;
 
+  // Stage 42b B2: the 8 main contractor detail fields (blank sends null, so an Edit can clear one).
+  const mcDetails = readMainContractorDetails(formData);
+  if (hasBadMainContractorEmail(mcDetails)) {
+    return { error: MAIN_CONTRACTOR_EMAIL_ERROR };
+  }
+
   // C5 (Stage 15 Batch F): strip grouping separators so the DB always stores a
   // clean numeric string ("1000000"), not a formatted one ("10,00,000").
   const rawCreateBudget = getStr("projectBudget");
@@ -65,6 +76,7 @@ export const createProject = withAction(
       projectDeadline: getStr("projectDeadline"),
       projectBudget: strippedCreateBudget,
       mainContractorName: getStr("mainContractorName"),
+      ...mcDetails,
       interiorContractorName: getStr("interiorContractorName"),
       mainConsultantName: getStr("mainConsultantName"),
       interiorConsultantName: getStr("interiorConsultantName"),
@@ -139,6 +151,12 @@ export const updateProject = withAction(
   const getStr = (key: string): string | null =>
     (formData.get(key) as string | null)?.trim() || null;
 
+  // Stage 42b B2: the 8 main contractor detail fields (blank sends null, so an Edit can clear one).
+  const mcDetails = readMainContractorDetails(formData);
+  if (hasBadMainContractorEmail(mcDetails)) {
+    return { error: MAIN_CONTRACTOR_EMAIL_ERROR };
+  }
+
   // C5 (Stage 15 Batch F): strip grouping separators so the DB always stores a
   // clean numeric string ("1000000"), not a formatted one ("10,00,000").
   const rawUpdateBudget = getStr("projectBudget");
@@ -156,6 +174,7 @@ export const updateProject = withAction(
         projectDeadline: getStr("projectDeadline"),
         projectBudget: strippedUpdateBudget,
         mainContractorName: getStr("mainContractorName"),
+        ...mcDetails,
         interiorContractorName: getStr("interiorContractorName"),
         mainConsultantName: getStr("mainConsultantName"),
         interiorConsultantName: getStr("interiorConsultantName"),

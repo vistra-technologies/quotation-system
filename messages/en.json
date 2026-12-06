@@ -269,6 +269,28 @@
     "fieldEndClientAddressLine1Placeholder": "Street address, building",
     "fieldEndClientAddressLine2Placeholder": "Area, landmark"
   },
+  "mainContractor": {
+    "fieldName": "Main Contractor",
+    "fieldContactName": "Contact Person",
+    "fieldPhone": "Phone",
+    "fieldEmail": "Email",
+    "fieldTaxNumber": "Tax Number",
+    "fieldAddressLine1": "Address Line 1",
+    "fieldAddressLine2": "Address Line 2",
+    "fieldCity": "City",
+    "fieldState": "State",
+    "addressLine1Placeholder": "Street address, building",
+    "addressLine2Placeholder": "Area, landmark",
+    "taxNumberInfoLabel": "About Tax Number",
+    "taxNumberTip": "GST number in India, TRN in the UAE",
+    "fillFromCompany": "Fill from company",
+    "loadingDetails": "Loading company details",
+    "tagFilled": "Filled from {company}",
+    "tagNoDetails": "{company} has no details to fill",
+    "tagNothingToFill": "Nothing left to fill",
+    "tagFailed": "Company details could not be loaded",
+    "notSet": "Not set"
+  },
   "externalCompanies": {
     "pageTitle": "External Companies",
     "pageSubtitle": "Manage external companies (distributors and architectural firms) in your organization.",

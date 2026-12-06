@@ -18,6 +18,8 @@ export default function ProjectsLayout({ children }: { children: React.ReactNode
   const clientMessages = {
     common: allMessages.common,
     projects: allMessages.projects,
+    // Stage 42b B2: the main-contractor block (components/main-contractor.tsx) on the New and Edit Project forms.
+    mainContractor: allMessages.mainContractor,
     selections: allMessages.selections,
     // Stage 8: AddWallForm under projects/[projectId]/design/ uses this namespace.
     design: allMessages.design,

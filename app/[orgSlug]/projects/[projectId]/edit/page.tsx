@@ -95,7 +95,7 @@ export default async function ProjectEditPage({
           initialSubmissionDate={project.submissionDate ? project.submissionDate.split("T")[0] : null}
           initialProjectDeadline={project.projectDeadline ? project.projectDeadline.split("T")[0] : null}
           initialProjectBudget={project.projectBudget}
-          initialMainContractorName={project.mainContractorName}
+          initialMainContractor={project}
           initialInteriorContractorName={project.interiorContractorName}
           initialMainConsultantName={project.mainConsultantName}
           initialInteriorConsultantName={project.interiorConsultantName}

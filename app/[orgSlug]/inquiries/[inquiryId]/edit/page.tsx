@@ -23,6 +23,14 @@ interface InquiryDetail {
   projectDeadline: string | null;
   projectBudget: string | null;
   mainContractorName: string | null;
+  mainContractorContactName: string | null;
+  mainContractorPhone: string | null;
+  mainContractorEmail: string | null;
+  mainContractorAddressLine1: string | null;
+  mainContractorAddressLine2: string | null;
+  mainContractorCity: string | null;
+  mainContractorState: string | null;
+  mainContractorTaxNumber: string | null;
   interiorContractorName: string | null;
   mainConsultantName: string | null;
   interiorConsultantName: string | null;
@@ -114,7 +122,7 @@ export default async function EditInquiryPage({
         initialSubmissionDate={toDateInput(inquiry.submissionDate)}
         initialProjectDeadline={toDateInput(inquiry.projectDeadline)}
         initialProjectBudget={inquiry.projectBudget}
-        initialMainContractorName={inquiry.mainContractorName}
+        initialMainContractor={inquiry}
         initialInteriorContractorName={inquiry.interiorContractorName}
         initialMainConsultantName={inquiry.mainConsultantName}
         initialInteriorConsultantName={inquiry.interiorConsultantName}

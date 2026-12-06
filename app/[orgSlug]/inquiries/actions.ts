@@ -6,6 +6,11 @@ import { internalFetch } from "@/lib/internal-fetch";
 import { orgHref } from "@/lib/orgHref";
 import { withAction } from "@/lib/with-route";
 import { apiErrorMessage } from "@/lib/api-error-message";
+import {
+  MAIN_CONTRACTOR_EMAIL_ERROR,
+  hasBadMainContractorEmail,
+  readMainContractorDetails,
+} from "@/lib/main-contractor-fill";
 import type { EstimateInput } from "@/lib/quick-estimate/inquiry-draft";
 
 // ---------------------------------------------------------------------------
@@ -73,6 +78,12 @@ export const createInquiry = withAction(
   const endClientGstNumber =
     ((formData.get("endClientGstNumber") as string | null)?.trim()) || null;
 
+  // Stage 42b B2: the 8 main contractor detail fields (blank sends null, so an Edit can clear one).
+  const mcDetails = readMainContractorDetails(formData);
+  if (hasBadMainContractorEmail(mcDetails)) {
+    return { error: MAIN_CONTRACTOR_EMAIL_ERROR };
+  }
+
   if (!name || !currency) {
     return { error: "Name and currency are required." };
   }
@@ -102,6 +113,7 @@ export const createInquiry = withAction(
       projectDeadline,
       projectBudget,
       mainContractorName,
+      ...mcDetails,
       interiorContractorName,
       mainConsultantName,
       interiorConsultantName,
@@ -201,6 +213,12 @@ export const updateInquiry = withAction(
   const endClientGstNumber =
     ((formData.get("endClientGstNumber") as string | null)?.trim()) || null;
 
+  // Stage 42b B2: the 8 main contractor detail fields (blank sends null, so an Edit can clear one).
+  const mcDetails = readMainContractorDetails(formData);
+  if (hasBadMainContractorEmail(mcDetails)) {
+    return { error: MAIN_CONTRACTOR_EMAIL_ERROR };
+  }
+
   if (!name || !currency) {
     return { error: "Name and currency are required." };
   }
@@ -218,6 +236,7 @@ export const updateInquiry = withAction(
         projectDeadline,
         projectBudget,
         mainContractorName,
+        ...mcDetails,
         interiorContractorName,
         mainConsultantName,
         interiorConsultantName,

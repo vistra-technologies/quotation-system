@@ -6,6 +6,7 @@ import { orgHref } from "@/lib/orgHref";
 import { formatBudget } from "@/lib/format-currency";
 import { fetchProjectDetail } from "./_project-fetch";
 import { ProjectActions } from "./_project-actions";
+import { MainContractorReadOnly } from "@/components/main-contractor-read-only";
 
 // Always render live — reads session cookie and DB.
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ function ReadOnlyField({ label, value }: { label: string; value: string | null |
     <div className="mb-[14px]">
       <p className="text-[10px] font-bold uppercase tracking-wider text-text-muted">{label}</p>
       <p className="mt-1 text-sm text-text-body">
-        {value ? value : <span className="text-text-placeholder">—</span>}
+        {value ? value : <span className="text-text-muted">Not set</span>}
       </p>
     </div>
   );
@@ -183,7 +184,7 @@ export default async function ProjectDetailPage({
 
         <div className="p-5">
           <div className="grid grid-cols-1 gap-x-5 sm:grid-cols-2">
-            <ReadOnlyField label={tProjects("fieldMainContractorName")} value={project.mainContractorName} />
+            <MainContractorReadOnly values={project} spacing="margin" />
             <ReadOnlyField label={tProjects("fieldInteriorContractorName")} value={project.interiorContractorName} />
             <ReadOnlyField label={tProjects("fieldMainConsultantName")} value={project.mainConsultantName} />
             <ReadOnlyField label={tProjects("fieldInteriorConsultantName")} value={project.interiorConsultantName} />

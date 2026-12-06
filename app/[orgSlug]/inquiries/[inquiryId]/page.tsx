@@ -9,6 +9,7 @@ import type { InquiryQuickEstimateV1 } from "@/lib/quick-estimate/inquiry-estima
 import { dismissInquiry } from "../actions";
 import { InquiryEstimateCard } from "./inquiry-estimate-card";
 import { StartProjectButton } from "./start-project-button";
+import { MainContractorReadOnly } from "@/components/main-contractor-read-only";
 
 // Always render live — reads session cookie and DB.
 export const dynamic = "force-dynamic";
@@ -32,6 +33,14 @@ interface InquiryDetail {
   projectDeadline: string | null;
   projectBudget: string | null;
   mainContractorName: string | null;
+  mainContractorContactName: string | null;
+  mainContractorPhone: string | null;
+  mainContractorEmail: string | null;
+  mainContractorAddressLine1: string | null;
+  mainContractorAddressLine2: string | null;
+  mainContractorCity: string | null;
+  mainContractorState: string | null;
+  mainContractorTaxNumber: string | null;
   interiorContractorName: string | null;
   mainConsultantName: string | null;
   interiorConsultantName: string | null;
@@ -55,7 +64,7 @@ function Field({ label, value }: { label: string; value?: string | null }) {
     <div>
       <p className="text-[10px] font-bold uppercase tracking-wider text-text-muted">{label}</p>
       <p className="mt-1 text-sm text-text-body">
-        {value ?? <span className="text-text-placeholder">—</span>}
+        {value ?? <span className="text-text-muted">Not set</span>}
       </p>
     </div>
   );
@@ -152,7 +161,7 @@ export default async function InquiryDetailPage({
         {/* Title row: inquiry number + name on the left; username + date on the right (V2) */}
         <div className="mb-3 flex items-start justify-between gap-4 max-[760px]:flex-wrap max-[760px]:gap-x-4 max-[760px]:gap-y-2">
           <h1 className="text-[27px] max-[760px]:min-w-0 max-[760px]:break-words font-extrabold text-text-heading">
-            {formattedInquiryNumber} — {inquiry.name}
+            {formattedInquiryNumber}: {inquiry.name}
           </h1>
           {/* V2 — right-side metadata: username + created date */}
           <div className="shrink-0 text-right text-sm text-text-muted max-[760px]:min-w-0 max-[760px]:shrink max-[760px]:break-words">
@@ -271,7 +280,7 @@ export default async function InquiryDetailPage({
           </p>
         </div>
         <div className="p-5 grid grid-cols-1 gap-x-5 gap-y-4 sm:grid-cols-2">
-          <Field label={t("fieldMainContractorName")} value={inquiry.mainContractorName} />
+          <MainContractorReadOnly values={inquiry} spacing="row-gap" />
           <Field label={t("fieldInteriorContractorName")} value={inquiry.interiorContractorName} />
           <Field label={t("fieldMainConsultantName")} value={inquiry.mainConsultantName} />
           <Field label={t("fieldInteriorConsultantName")} value={inquiry.interiorConsultantName} />

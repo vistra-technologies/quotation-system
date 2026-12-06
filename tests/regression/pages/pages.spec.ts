@@ -3262,3 +3262,247 @@ test.describe("Stage 42b B1: external company detail and create pages, throwaway
     expect(created.company.email).toBeNull();
   });
 });
+
+// Stage 42b B2 (mockup M4, Q-D91) - the main-contractor block on New and Edit Inquiry, New and Edit Project and both
+// detail pages: autofill fills EMPTY fields only and never clears (also when the company changes), the header tag,
+// "Fill from company" on the Edit forms, the external user's prefill on open, "Not set" and the inquiry title. Test Org
+// only; every company, inquiry and project is run-prefixed and ledgered.
+const B2_A = { contactName: "Kavita Deshpande", phone: "+91 98204 41736", email: "kavita@rgr-b2.example.com", addressLine1: "Unit 14 Kanakia", addressLine2: "Chakala", city: "Mumbai", state: "Maharashtra", taxNumber: "27AAKCS4821M1Z6" };
+const B2_B = { phone: "+971 4 338 6120", city: "Dubai", taxNumber: "100384729100003", addressLine2: "Business Bay" };
+const B2_TYPED_PHONE = "+91 11 1111";
+
+test.describe("Stage 42b B2: main-contractor block, autofill and copy, Test Org", () => {
+  const TO = (run: RunState, p: string) => orgApi(run.testOrg.slug, p);
+  const pickCompany = async (page: import("@playwright/test").Page, name: string) => {
+    await page.locator("#externalCompanyId").click();
+    await page.getByRole("option", { name, exact: true }).click();
+  };
+
+  test("UI AC1, AC2, AC7, AC8: New Inquiry autofill fills empty fields only, never clears, shows the header tag and the in-card states, rejects a bad email, and stores the block", async ({ browser, run, as, f, ledger }) => {
+    test.setTimeout(180_000);
+    const coA = await f.externalCompany(`${run.prefix}b2-a-${tag()}`, B2_A);
+    const coB = await f.externalCompany(`${run.prefix}b2-b-${tag()}`, B2_B);
+    const coNone = await f.externalCompany(`${run.prefix}b2-none-${tag()}`);
+    const inqName = `${run.prefix}b2-inq-${tag()}`;
+
+    await withPage({ browser, run }, "admin", undefined, async (o) => {
+      const page = o.page;
+      const notice = page.getByTestId("mc-notice");
+      await page.goto(orgTarget(run, "/inquiries/new"));
+      await expect.poll(() => isHydrated(page.locator("#externalCompanyId"))).toBe(true);
+
+      // the block sits inside the Contractor card, with the name first and the tax number tip
+      const card = page.locator("div[data-folded]").filter({ has: page.getByRole("heading", { name: "Contractor & Consultant Details" }) });
+      for (const id of ["mainContractorName", "mainContractorContactName", "mainContractorPhone", "mainContractorEmail", "mainContractorTaxNumber", "mainContractorAddressLine1", "mainContractorAddressLine2", "mainContractorCity", "mainContractorState", "interiorContractorName"]) {
+        await expect(card.locator(`#${id}`)).toBeVisible();
+      }
+      await expect(notice).toHaveText("");
+      await page.getByLabel("About Tax Number").hover();
+      await expect(page.getByRole("tooltip").filter({ hasText: "GST number in India, TRN in the UAE" })).toBeVisible();
+
+      // AC8: the name pattern is dropped (Q6)
+      const name = page.locator("#mainContractorName");
+      await name.fill("Acme & Sons (Pty). Ltd");
+      expect(await name.evaluate((el: HTMLInputElement) => el.validity.valid)).toBe(true);
+      await name.fill("");
+
+      // AC1: a typed field is kept, the empty ones fill (the name from the company name), the header tag names the company
+      await page.locator("#mainContractorPhone").fill(B2_TYPED_PHONE);
+      await pickCompany(page, coA.name);
+      await expect(notice).toHaveText(`Filled from ${coA.name}`);
+      await expect(name).toHaveValue(coA.name);
+      await expect(page.locator("#mainContractorContactName")).toHaveValue(B2_A.contactName);
+      await expect(page.locator("#mainContractorPhone")).toHaveValue(B2_TYPED_PHONE);
+      await expect(page.locator("#mainContractorEmail")).toHaveValue(B2_A.email);
+      await expect(page.locator("#mainContractorTaxNumber")).toHaveValue(B2_A.taxNumber);
+      await expect(page.locator("#mainContractorState")).toHaveValue(B2_A.state);
+
+      // AC2: a company change fills only what is still empty and clears nothing
+      await page.locator("#mainContractorTaxNumber").fill("");
+      await page.locator("#mainContractorAddressLine2").fill("");
+      await pickCompany(page, coB.name);
+      await expect(notice).toHaveText(`Filled from ${coB.name}`);
+      await expect(page.locator("#mainContractorTaxNumber")).toHaveValue(B2_B.taxNumber);
+      await expect(page.locator("#mainContractorAddressLine2")).toHaveValue(B2_B.addressLine2);
+      await expect(page.locator("#mainContractorCity")).toHaveValue(B2_A.city); // B's Dubai did not overwrite A's Mumbai
+      await expect(page.locator("#mainContractorPhone")).toHaveValue(B2_TYPED_PHONE);
+      await expect(name).toHaveValue(coA.name);
+
+      // nothing left to fill: an in-card tag, no change
+      await pickCompany(page, coA.name);
+      await expect(notice).toHaveText("Nothing left to fill");
+      await expect(page.locator("#mainContractorTaxNumber")).toHaveValue(B2_B.taxNumber);
+
+      // back to None: clears nothing, no notice (Q5)
+      await pickCompany(page, "None");
+      await expect(notice).toHaveText("");
+      await expect(name).toHaveValue(coA.name);
+      await expect(page.locator("#mainContractorPhone")).toHaveValue(B2_TYPED_PHONE);
+
+      // a company without details: the in-card tag, nothing filled
+      await pickCompany(page, coNone.name);
+      await expect(notice).toHaveText(`${coNone.name} has no details to fill`);
+      await expect(name).toHaveValue(coA.name);
+
+      // a failed read: the in-card tag, the form stays usable
+      await page.route(`**/api/v1/orgs/**/external-companies/${coA.id}`, (r) => r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) }));
+      await pickCompany(page, coA.name);
+      await expect(notice).toHaveText("Company details could not be loaded");
+      await page.unroute(`**/api/v1/orgs/**/external-companies/${coA.id}`);
+      await page.locator("#mainContractorCity").fill("Pune");
+      await expect(page.locator("#mainContractorCity")).toHaveValue("Pune");
+
+      // a filled email with a bad shape: the server action banner, the typed values stay
+      await page.locator("#name").fill(inqName);
+      await page.locator("#projectLocation").fill("Dubai UAE");
+      await page.locator("#mainContractorEmail").fill("kavita@shreejiglass");
+      const create = page.getByRole("button", { name: "Create Inquiry" });
+      await create.click();
+      await expect(page.getByText("Enter a valid main contractor email.")).toBeVisible();
+      await expect(page.locator("#mainContractorEmail")).toHaveAttribute("aria-invalid", "true");
+      await expect(page.locator("#mainContractorPhone")).toHaveValue(B2_TYPED_PHONE);
+
+      // a valid email creates it and lands on the list
+      await page.locator("#mainContractorEmail").fill("kavita@shreejiglass.in");
+      await create.click();
+      await expect(page).toHaveURL(/\/inquiries\/?$/);
+    });
+
+    const list = await ok<{ inquiries: { id: string; name: string }[] }>(await as.admin.get(TO(run, `/inquiries?search=${encodeURIComponent(inqName)}`)));
+    const row = list.inquiries.find((i) => i.name === inqName);
+    if (row) ledger.add({ kind: "inquiry", id: row.id, orgSlug: run.testOrg.slug, label: inqName });
+    expect(row, "the inquiry was created").toBeTruthy();
+    const { inquiry } = await ok<{ inquiry: Record<string, string | null> }>(await as.admin.get(TO(run, `/inquiries/${row!.id}`)));
+    expect(inquiry).toMatchObject({
+      mainContractorName: coA.name, mainContractorContactName: B2_A.contactName, mainContractorPhone: B2_TYPED_PHONE,
+      mainContractorEmail: "kavita@shreejiglass.in", mainContractorTaxNumber: B2_B.taxNumber, mainContractorAddressLine1: B2_A.addressLine1,
+      mainContractorAddressLine2: B2_B.addressLine2, mainContractorCity: "Pune", mainContractorState: B2_A.state,
+    });
+  });
+
+  test("UI AC6, AC9: Edit Inquiry has Fill from company (empty only, absent without a company, a blanked field is cleared on save); the detail page reads Not set and the title has no dash", async ({ browser, run, as, f, ledger }) => {
+    test.setTimeout(150_000);
+    const coA = await f.externalCompany(`${run.prefix}b2-ea-${tag()}`, B2_A);
+    const mk = async (extra: Record<string, unknown>) => {
+      const name = `${run.prefix}b2-ei-${tag()}`;
+      const { res, id } = await createLedgered(as.admin, { run, ledger }, "inquiry", { name, currency: "AED", projectLocation: "Dubai UAE", submissionDate: "2026-10-01", ...extra });
+      expect(res.status(), await res.text()).toBe(201);
+      return { id: id!, name };
+    };
+    const withCo = await mk({ externalCompanyId: coA.id, mainContractorName: "Typed Contractor", mainContractorPhone: B2_TYPED_PHONE });
+    const noCo = await mk({ mainContractorName: "No Company Contractor" });
+
+    await withPage({ browser, run }, "admin", undefined, async (o) => {
+      const page = o.page;
+      const notice = page.getByTestId("mc-notice");
+
+      // AC9: detail page, empty values read Not set and the title is "#N: name" or "INQ-N: name"
+      await page.goto(orgTarget(run, `/inquiries/${withCo.id}`));
+      const h1 = page.getByRole("heading", { level: 1 });
+      await expect(h1).toHaveText(new RegExp(`^(#|INQ-)\\d+: ${withCo.name}$`));
+      await expect(page.getByText("Typed Contractor")).toBeVisible();
+      await expect(page.getByText("Not set").first()).toBeVisible();
+      await expect(page.getByText("—")).toHaveCount(0);
+
+      // AC6: the company is set, so the button shows; it fills empty fields only
+      await page.goto(orgTarget(run, `/inquiries/${withCo.id}/edit`));
+      const fill = page.getByRole("button", { name: "Fill from company" });
+      await expect.poll(() => isHydrated(fill)).toBe(true);
+      await expect(page.locator("#mainContractorName")).toHaveValue("Typed Contractor");
+      await expect(notice).toHaveText("");
+      await fill.click();
+      await expect(notice).toHaveText(`Filled from ${coA.name}`);
+      await expect(page.locator("#mainContractorName")).toHaveValue("Typed Contractor");
+      await expect(page.locator("#mainContractorPhone")).toHaveValue(B2_TYPED_PHONE);
+      await expect(page.locator("#mainContractorContactName")).toHaveValue(B2_A.contactName);
+      await expect(page.locator("#mainContractorTaxNumber")).toHaveValue(B2_A.taxNumber);
+      await fill.click();
+      await expect(notice).toHaveText("Nothing left to fill");
+
+      // a field the user blanks is cleared on save (the button never clears, the user can)
+      await page.locator("#mainContractorCity").fill("");
+      const save = page.getByRole("button", { name: "Save Changes" });
+      await expect.poll(() => isHydrated(save)).toBe(true);
+      await save.click();
+      await expect(page).toHaveURL(new RegExp(`/inquiries/${withCo.id}/?$`));
+      await expect(page.getByText(B2_A.contactName)).toBeVisible();
+
+      // no company: no button
+      await page.goto(orgTarget(run, `/inquiries/${noCo.id}/edit`));
+      await expect(page.locator("#mainContractorName")).toHaveValue("No Company Contractor");
+      await expect(page.getByRole("button", { name: "Fill from company" })).toHaveCount(0);
+    });
+
+    const { inquiry } = await ok<{ inquiry: Record<string, string | null> }>(await as.admin.get(TO(run, `/inquiries/${withCo.id}`)));
+    expect(inquiry).toMatchObject({ mainContractorName: "Typed Contractor", mainContractorContactName: B2_A.contactName, mainContractorPhone: B2_TYPED_PHONE, mainContractorTaxNumber: B2_A.taxNumber, mainContractorCity: null });
+  });
+
+  test("UI AC3b: New Project and Edit Project autofill like the inquiry forms, and the project detail shows the block", async ({ browser, run, as, f, ledger }) => {
+    test.setTimeout(180_000);
+    const coA = await f.externalCompany(`${run.prefix}b2-pa-${tag()}`, B2_A);
+    const projName = `${run.prefix}b2-proj-${tag()}`;
+    let projectId = "";
+
+    await withPage({ browser, run }, "admin", undefined, async (o) => {
+      const page = o.page;
+      const notice = page.getByTestId("mc-notice");
+      await page.goto(orgTarget(run, "/projects/new"));
+      await expect.poll(() => isHydrated(page.locator("#externalCompanyId"))).toBe(true);
+      await page.locator("#mainContractorPhone").fill(B2_TYPED_PHONE);
+      await pickCompany(page, coA.name);
+      await expect(notice).toHaveText(`Filled from ${coA.name}`);
+      await expect(page.locator("#mainContractorName")).toHaveValue(coA.name);
+      await expect(page.locator("#mainContractorPhone")).toHaveValue(B2_TYPED_PHONE);
+      await expect(page.locator("#mainContractorEmail")).toHaveValue(B2_A.email);
+      await page.locator("#name").fill(projName);
+      await page.locator("#projectLocation").fill("Dubai UAE");
+      await page.getByRole("button", { name: "Create", exact: true }).click();
+      await page.waitForURL(/\/projects\/[0-9a-z-]{8,}\/?$/);
+      projectId = page.url().replace(/\/$/, "").split("/").pop()!;
+      ledger.add({ kind: "project", id: projectId, orgSlug: run.testOrg.slug, label: projName });
+
+      // the project detail shows the block (the copy the form posted)
+      await expect(page.getByText(B2_A.contactName)).toBeVisible();
+      await expect(page.getByText(B2_A.taxNumber)).toBeVisible();
+      await expect(page.getByText(B2_TYPED_PHONE)).toBeVisible();
+      await expect(page.getByText("—")).toHaveCount(0);
+
+      // Edit Project: the button fills only what the user emptied
+      await page.goto(orgTarget(run, `/projects/${projectId}/edit`));
+      const fill = page.getByRole("button", { name: "Fill from company" });
+      await expect.poll(() => isHydrated(fill)).toBe(true);
+      await page.locator("#mainContractorTaxNumber").fill("");
+      await page.locator("#mainContractorPhone").fill("+91 22 0000 0000");
+      await fill.click();
+      await expect(notice).toHaveText(`Filled from ${coA.name}`);
+      await expect(page.locator("#mainContractorTaxNumber")).toHaveValue(B2_A.taxNumber);
+      await expect(page.locator("#mainContractorPhone")).toHaveValue("+91 22 0000 0000");
+      await page.getByRole("button", { name: "Save Changes", exact: true }).click();
+      await page.waitForURL(new RegExp(`/projects/${projectId}/?$`));
+    });
+
+    const { project } = await ok<{ project: Record<string, string | null> }>(await as.admin.get(TO(run, `/projects/${projectId}`)));
+    expect(project).toMatchObject({ mainContractorName: coA.name, mainContractorContactName: B2_A.contactName, mainContractorPhone: "+91 22 0000 0000", mainContractorTaxNumber: B2_A.taxNumber, mainContractorEmail: B2_A.email });
+  });
+
+  test("UI AC3: an external user's New Inquiry and New Project open prefilled from their own company, with no filled tag", async ({ browser, run, as }) => {
+    test.setTimeout(120_000);
+    const coId = await distributorCompanyId({ run, as });
+    const cur = (await ok<{ company: { name: string; type: string; country: string; defaultCurrency: string } }>(await as.admin.get(TO(run, `/external-companies/${coId}`)))).company;
+    await ok(await as.admin.patch(TO(run, `/external-companies/${coId}`), {
+      data: { name: cur.name, type: cur.type, country: cur.country, defaultCurrency: cur.defaultCurrency, contactName: "Rgr Dist Contact", phone: "+971 4 000 1111", city: "Dubai", taxNumber: "100000000000003" },
+    }));
+
+    await withPage({ browser, run }, "distributor", undefined, async (o) => {
+      const page = o.page;
+      for (const rel of ["/inquiries/new", "/projects/new"]) {
+        await page.goto(orgTarget(run, rel));
+        await expect(page.locator("#mainContractorContactName")).toHaveValue("Rgr Dist Contact");
+        await expect(page.locator("#mainContractorName")).toHaveValue(cur.name);
+        await expect(page.locator("#mainContractorPhone")).toHaveValue("+971 4 000 1111");
+        await expect(page.locator("#mainContractorTaxNumber")).toHaveValue("100000000000003");
+        await expect(page.getByTestId("mc-notice")).toHaveText("");
+      }
+    });
+  });
+});

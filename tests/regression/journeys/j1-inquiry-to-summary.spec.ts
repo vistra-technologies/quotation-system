@@ -27,6 +27,12 @@ import { T, addSelection, getJson, getProject, pillState, sharedItems, withPage 
 test.use({ trace: "off" }); // traces would hold session cookies / the bypass header
 
 type Inquiry = { id: string; name: string; status: string; endClientName: string | null; mainContractorName: string | null };
+/** Stage 42b B2 (AC4): the 8 main contractor details; they ride the edit form, convert and land on the project. */
+const MAIN_DETAILS = {
+  mainContractorContactName: "RGR Contact", mainContractorPhone: "+971 4 555 0100", mainContractorEmail: "rgr.main@example.com",
+  mainContractorAddressLine1: "1 RGR Street", mainContractorAddressLine2: "RGR Area", mainContractorCity: "Dubai",
+  mainContractorState: "Dubai", mainContractorTaxNumber: "100000000000003",
+};
 type Partition = { id: string; widthMm: number; heightMm: number; design: { schemaVersion: number; sections: Array<{ widthMm: number; cells: Array<{ heightMm: number; selectionId: string | null }> }> } };
 
 test("J1: inquiry → edit → convert → Configuration → Design canvas → Submit → Summary → Recompute → PDF", async ({ browser, as, f, run, ledger }) => {
@@ -39,7 +45,7 @@ test("J1: inquiry → edit → convert → Configuration → Design canvas → S
   // ── 1. inquiry (API) ────────────────────────────────────────────────────────
   const name = `${run.prefix}j1-${tag}`;
   const { id: inquiryId, res } = await createLedgered(as.admin, { run, ledger }, "inquiry", {
-    name, currency: "AED", projectLocation: "Dubai UAE", submissionDate: "2026-10-01", mainContractorName: "RGR Main",
+    name, currency: "AED", projectLocation: "Dubai UAE", submissionDate: "2026-10-01", mainContractorName: "RGR Main", ...MAIN_DETAILS,
   });
   expect(res.status(), await res.text()).toBe(201);
   const endClient = `RGR Client ${tag}`;
@@ -60,7 +66,7 @@ test("J1: inquiry → edit → convert → Configuration → Design canvas → S
       await save.click();
       await expectLands(() => orgPathOf(run, page.url()), `/inquiries/${inquiryId}`, "after Save Changes");
       const inq = (await getJson<{ inquiry: Inquiry }>(as.admin, T(c, `/inquiries/${inquiryId}`))).inquiry;
-      expect(inq).toMatchObject({ name, status: "NEW", endClientName: endClient, mainContractorName: contractor });
+      expect(inq).toMatchObject({ name, status: "NEW", endClientName: endClient, mainContractorName: contractor, ...MAIN_DETAILS });
     });
 
     // ── 3. convert in the UI (Start Project) ──────────────────────────────────
@@ -93,7 +99,7 @@ test("J1: inquiry → edit → convert → Configuration → Design canvas → S
       }
       await expectLands(() => orgPathOf(run, page.url()), `/projects/${projectId}`, "Start Project redirects to the new project");
       const p = await getProject(as.admin, c, projectId);
-      expect(p).toMatchObject({ name, status: "DRAFT", inquiryId, endClientName: endClient, mainContractorName: contractor, currency: "AED", designSubmittedAt: null });
+      expect(p).toMatchObject({ name, status: "DRAFT", inquiryId, endClientName: endClient, mainContractorName: contractor, ...MAIN_DETAILS, currency: "AED", designSubmittedAt: null });
       expect(p.formulaSetId).toEqual(expect.any(String));
       const inq = (await getJson<{ inquiry: Inquiry }>(as.admin, T(c, `/inquiries/${inquiryId}`))).inquiry;
       expect(inq.status).toBe("CONVERTED");

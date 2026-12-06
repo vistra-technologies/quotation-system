@@ -6,6 +6,8 @@ import { useTranslations } from "next-intl";
 import { LoadingOverlay } from "@/components/loading-overlay";
 import { SelectField } from "@/components/select-field";
 import { CompanyDropdown } from "@/components/company-dropdown";
+import { MainContractorFields, MainContractorNotice, useMainContractor } from "@/components/main-contractor";
+import { MAIN_CONTRACTOR_EMAIL_ERROR } from "@/lib/main-contractor-fill";
 import { isSupportedCurrency, resolveDefaultCurrency, SUPPORTED_CURRENCIES, type SupportedCurrency } from "@/lib/currency";
 import { formatBudget, stripGroupingSeparators } from "@/lib/format-currency";
 import {
@@ -48,12 +50,15 @@ function FoldCard({
   subtitle,
   folded,
   onToggle,
+  headerExtra,
   children,
 }: {
   title: string;
   subtitle: string;
   folded: boolean;
   onToggle: () => void;
+  /** Header right side, before the chevron (the main-contractor notice, Stage 42b). */
+  headerExtra?: ReactNode;
   children: ReactNode;
 }) {
   const qe = useTranslations("quickEstimate");
@@ -65,6 +70,7 @@ function FoldCard({
           <h2 className="text-base font-extrabold text-primary-dark">{title}</h2>
           <p className="mt-0.5 text-xs font-medium text-text-muted">{subtitle}</p>
         </div>
+        {headerExtra}
         <button
           type="button"
           aria-expanded={!folded}
@@ -134,6 +140,8 @@ export function CreateInquiryForm({
   const t = useTranslations("inquiries");
   const [state, formAction, isPending] = useActionState(createInquiry, initialState);
   const [selectedCompanyId, setSelectedCompanyId] = useState("");
+  // Stage 42b B2: the main-contractor block. An external user's own company prefills it on open (S42b-2).
+  const mc = useMainContractor({ orgSlug, prefillCompanyId: lockedCompany?.id });
 
   // C6: currency defaults to the company's defaultCurrency, else the org default (Stage 38).
   const [selectedCurrency, setSelectedCurrency] = useState<string>(
@@ -367,6 +375,9 @@ export function CreateInquiryForm({
                       const co = externalCompanies.find((c) => c.id === id);
                       // C6: update currency default when company selection changes.
                       setSelectedCurrency(resolveDefaultCurrency(co?.defaultCurrency, orgDefaultCurrency));
+                      // Stage 42b B2: fill the still-empty main contractor fields; None clears nothing (Q5).
+                      if (id) mc.fill(id);
+                      else mc.reset();
                     }}
                     noneLabel={t("fieldExternalCompanyNone")}
                     ariaLabel={t("fieldExternalCompany")}
@@ -494,23 +505,10 @@ export function CreateInquiryForm({
           subtitle="Contractors and consultants tied to this project"
           folded={folded[1]}
           onToggle={() => toggleFold(1)}
+          headerExtra={<MainContractorNotice mc={mc} />}
         >
           <div className="p-5 grid grid-cols-1 gap-x-5 gap-y-0 sm:grid-cols-2">
-            <div className="flex flex-col gap-1 mb-[14px]">
-              <label htmlFor="mainContractorName" className={labelCls}>
-                {t("fieldMainContractorName")}{" "}
-                <span className="text-status-failed-text font-normal">*</span>
-              </label>
-              <input
-                id="mainContractorName"
-                name="mainContractorName"
-                type="text"
-                required
-                autoComplete="off"
-                pattern="[A-Za-z0-9 \-]*"
-                className={inputCls}
-              />
-            </div>
+            <MainContractorFields mc={mc} emailInvalid={state.error === MAIN_CONTRACTOR_EMAIL_ERROR} />
 
             <div className="flex flex-col gap-1 mb-[14px]">
               <label htmlFor="interiorContractorName" className={labelCls}>
