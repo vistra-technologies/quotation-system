@@ -180,7 +180,7 @@ test.describe("materialMatch on the live engine (throwaway org B)", () => {
     await mkItem("full", { grade: "G1", size: "S1" });
     await mkItem("sub", { grade: "G2" }); // grade only: covers G2/S2 under the Stage 37 rule
 
-    type Row = { id: string; inventoryCombinationIssues: Array<Record<string, string>> };
+    type Row = { id: string; inventoryCombinationIssues: Array<Record<string, string>>; inventoryExactKeys?: string[][] | null };
     const fromList = async () => {
       const r = await orgB.get(`${B("/component-types")}?include=inventoryLinkIssues`);
       return (await json<{ componentTypes: Row[] }>(r)).componentTypes.find((x) => x.id === typeId)!;
@@ -189,6 +189,7 @@ test.describe("materialMatch on the live engine (throwaway org B)", () => {
     // baseline: org B's active set has no exactKeys for this type's code
     expect((await fromList()).inventoryCombinationIssues).toEqual([]);
     expect((await fromId()).inventoryCombinationIssues).toEqual([]);
+    expect((await fromList()).inventoryExactKeys).toBeNull(); // Stage 42a B3 (G2): no exactKeys for this code in the active set
 
     const body = {
       schemaVersion: 2,
@@ -211,6 +212,7 @@ test.describe("materialMatch on the live engine (throwaway org B)", () => {
       async () => {
         expect((await fromList()).inventoryCombinationIssues).toEqual([{ grade: "G2", size: "S2" }]);
         expect((await fromId()).inventoryCombinationIssues).toEqual([{ grade: "G2", size: "S2" }]);
+        expect((await fromList()).inventoryExactKeys).toEqual([["grade", "size"]]); // Stage 42a B3 (G2): the Catalog editor recomputes with these
         const exact = await mkItem("exact", { size: "S2", grade: "G2" }); // exactly both keys: covers
         expect((await fromList()).inventoryCombinationIssues).toEqual([]);
         expect((await fromId()).inventoryCombinationIssues).toEqual([]);

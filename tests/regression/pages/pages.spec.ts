@@ -1518,7 +1518,7 @@ test.describe("Stage 35 B4: visibility UI (Configuration form, Catalog, SuperAdm
     }
   });
 
-  // Stage 42a B3 (M2 / Q-D87, G4 to G8) — Catalog "From Inventory" picks and the combination quick-add. Org B only, each
+  // Stage 42a B3 (M2 / Q-D87, G4 to G8): Catalog "From Inventory" picks and the combination quick-add. Org B only, each
   // test builds its own type (the shared fixture type above keeps its pill counts) and items; org B's hard delete at
   // teardown removes them. No formula set swap here (exactKeys is covered in engine-match.spec).
   async function pickFixture(run: RunState, orgB: import("../fixtures/clients").Guarded) {
@@ -1655,8 +1655,8 @@ test.describe("Stage 35 B4: visibility UI (Configuration form, Catalog, SuperAdm
       expect(item.componentTypeId).toBe(type.id);
       expect(item.measurementUnit).toBe("m²");
       expect(item.soldInWholePacks).toBe(false);
-      expect(JSON.stringify(item.attributes)).toContain("13");
-      expect(item.prices ?? []).toHaveLength(0);
+      expect(item.attributes).toEqual({ grade: "TST2", size: "13" }); // exactly the missing combination
+      expect(item.prices).toEqual([]); // present and empty: the quick add sets no price
     });
   });
 
