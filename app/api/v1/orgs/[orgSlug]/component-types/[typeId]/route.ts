@@ -62,7 +62,7 @@ export const GET = withRoute(
   }
 
   try {
-    const componentType = await getComponentTypeById(session, typeId);
+    const componentType = await getComponentTypeById(session, typeId, { withFormulaExactKeys: true });
     if (!componentType) {
       return apiNotFound("Component type not found");
     }

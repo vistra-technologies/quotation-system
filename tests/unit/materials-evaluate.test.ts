@@ -1808,4 +1808,42 @@ describe("v6 glassPane and doorGlass deductions (Stage 40 Batch 7, Q-D68)", () =
     assert.deepEqual(dg.map((l) => l.code), ["DOOR-GLASS-10"]);
     assert.ok(Math.abs(dg[0].requirement - 1.309) < 1e-9);
   });
+  // Stage 42a B0: unit near misses in UNRESOLVED_MATCH (AC2 + AC4)
+  const wrongUnit = (code: string, extra: Partial<Cand> = {}): Cand =>
+    ({ code, componentTypeId: "ct-glass", measurementUnit: "m", active: true, rows: { glassType: "ID1", thickness: "12" }, ...extra });
+  const msgs = (r: ReturnType<typeof run>) => unresolved(r, "glassPane").map((p) => p.message);
+
+  test("AC2: an item in m is named with both units when the formula wants m\u00b2", () => {
+    const r = run(1200, 2400, glassOnly(1200, 2400), [selGlass("ID1", "12")], [wrongUnit("GL-M")]);
+    assert.equal(lines(r, "glassPane").length, 0);
+    assert.deepEqual(msgs(r), ["No active GLASS inventory item matches ID1 \u00b7 12; Matches fields must be exactly glassType, thickness; skipped (different unit): GL-M (m, needs m\u00b2)"]);
+  });
+
+  test("the unit clause follows the fields clause, and is cut at 3 then 'and N more'", () => {
+    const sub: Cand = { code: "A", componentTypeId: "ct-glass", measurementUnit: "m\u00b2", active: true, rows: { thickness: "12" } };
+    const many = ["U1", "U2", "U3", "U4"].map((c) => wrongUnit(c));
+    const r = run(1200, 2400, glassOnly(1200, 2400), [selGlass("ID1", "12")], [sub, ...many]);
+    assert.deepEqual(msgs(r), ["No active GLASS inventory item matches ID1 \u00b7 12; Matches fields must be exactly glassType, thickness; skipped (different fields): A; skipped (different unit): U1 (m, needs m\u00b2), U2 (m, needs m\u00b2), U3 (m, needs m\u00b2) and 1 more"]);
+  });
+
+  test("an inactive wrong-unit item is not named", () => {
+    const r = run(1200, 2400, glassOnly(1200, 2400), [selGlass("ID1", "12")], [wrongUnit("OFF", { active: false })]);
+    assert.deepEqual(msgs(r), ["No active GLASS inventory item matches ID1 \u00b7 12; Matches fields must be exactly glassType, thickness"]);
+  });
+
+  test("billing is unchanged: a right-unit match still bills 2.88 and a wrong-unit twin is silent", () => {
+    const r = run(1200, 2400, glassOnly(1200, 2400), [selGlass("ID1", "12")], [wrongUnit("GL-M"), glassItem("B", "ID1", "12")]);
+    const l = lines(r, "glassPane");
+    assert.deepEqual(l.map((x) => x.code), ["B"]);
+    assert.ok(Math.abs(l[0].requirement - 2.88) < 1e-9);
+    assert.equal(r.collector.hasAny(), false);
+  });
+
+  test("AC4: the new message text has no em dash, en dash or spaced hyphen", () => {
+    const r = run(1200, 2400, glassOnly(1200, 2400), [selGlass("ID1", "12")], [wrongUnit("GL-M")]);
+    for (const m of msgs(r)) {
+      assert.ok(/^[^\u2013\u2014]*$/.test(m), m);
+      assert.ok(!m.includes(" - "), m);
+    }
+  });
 });

@@ -120,11 +120,16 @@ const MAX_COMBINATIONS = 200;
  * field only offers the branch of its parent's value) with no ACTIVE item covering it. An item covers a combination
  * when it has at least one row, every row key is a match-linked field, and each row equals the combination's value
  * (fewer rows covers; an extra non-linked row such as Film does not). Capped at 200 entries.
+ *
+ * Stage 42a B0: `exactKeySets` (the `materialMatch.exactKeys` lists of the type's formulas, see
+ * `lib/formula-set/exact-keys.ts`) tightens "covers": the item's row key set must also EQUAL one of the lists
+ * (order irrelevant). Absent or empty = the check above, unchanged. Stays pure: the caller reads the formula set.
  */
 export function inventoryCombinationIssues(
   fields: ReadonlyArray<Pick<FieldEntry, "key" | "type" | "dependsOn" | "inventoryLinked">>,
   fieldOptionsConfig: FieldOptionsConfig | null,
   items: ReadonlyArray<MatchRowItem>,
+  exactKeySets?: ReadonlyArray<ReadonlyArray<string>>,
 ): Array<Record<string, string>> {
   const rowKeys = new Set<string>();
   for (const it of items) for (const k of Object.keys(it.rows)) rowKeys.add(k);
@@ -133,9 +138,12 @@ export function inventoryCombinationIssues(
   const ordered = fields.filter((f) => linked.has(f.key));
   const produced = producibleValues(fields, fieldOptionsConfig);
   const config = fieldOptionsConfig ?? {};
+  const exactSets = exactKeySets?.map((list) => new Set(list));
   const covering = items.filter((it) => {
     const keys = Object.keys(it.rows);
-    return it.active && keys.length > 0 && keys.every((k) => linked.has(k));
+    if (!(it.active && keys.length > 0 && keys.every((k) => linked.has(k)))) return false;
+    if (!exactSets || exactSets.length === 0) return true;
+    return exactSets.some((set) => set.size === keys.length && keys.every((k) => set.has(k)));
   });
   const missing: Array<Record<string, string>> = [];
 

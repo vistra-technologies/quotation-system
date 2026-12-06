@@ -54,13 +54,20 @@ export interface MatchQuery {
 export function matchItems(
   candidates: ReadonlyArray<MatchCandidate>,
   q: MatchQuery,
-): { matched: MatchCandidate[]; inactive: MatchCandidate[]; keySetMisses: MatchCandidate[] } {
+): {
+  matched: MatchCandidate[];
+  inactive: MatchCandidate[];
+  keySetMisses: MatchCandidate[];
+  /** Stage 42a B0: ACTIVE same-type items whose rows and key set fit but whose unit differs (never billed). */
+  unitMisses: MatchCandidate[];
+} {
   const matched: MatchCandidate[] = [];
   const inactive: MatchCandidate[] = [];
   const keySetMisses: MatchCandidate[] = [];
+  const unitMisses: MatchCandidate[] = [];
   const exact = q.exactKeys ? new Set(q.exactKeys) : null;
   for (const c of candidates) {
-    if (c.componentTypeId !== q.typeId || c.measurementUnit !== q.unit) continue;
+    if (c.componentTypeId !== q.typeId) continue;
     const entries = Object.entries(c.rows);
     if (entries.length === 0) continue;
     const keySetOk = exact === null || (entries.length === exact.size && entries.every(([key]) => exact.has(key)));
@@ -70,6 +77,11 @@ export function matchItems(
       return canonicalMatchValue(q.values[key], type) === want;
     });
     if (!all) continue;
+    if (c.measurementUnit !== q.unit) {
+      // Near miss: would match but for the strict unit rule (Q-D23). Only active items are reported.
+      if (c.active && keySetOk) unitMisses.push(c);
+      continue;
+    }
     if (!keySetOk) {
       // Near miss: every row equals the Selection but the key set differs. Only active items are reported.
       if (c.active) keySetMisses.push(c);
@@ -77,5 +89,5 @@ export function matchItems(
     }
     (c.active ? matched : inactive).push(c);
   }
-  return { matched, inactive, keySetMisses };
+  return { matched, inactive, keySetMisses, unitMisses };
 }

@@ -227,3 +227,40 @@ test("addUnlinkedCodeProblems skips a match-linked field (its value is matched, 
   });
   assert.equal(c.hasAny(), false);
 });
+
+// ── Stage 42a B0: exactKeys in the combination check ──────────────────────────────────────────────────────────
+test("exactKeys: a thickness-only item no longer covers glassType + thickness; with no list the result is unchanged", () => {
+  const rows = (g: string, t: string) => ({ glassType: g, thickness: t });
+  const items = [item(rows("ID1", "12.76")), item(rows("ID2", "10")), item({ thickness: "12" })];
+  // old behaviour: the thickness-only item covers ID2 / 12 (no exactKeys)
+  assert.deepEqual(inventoryCombinationIssues(GLASS, GLASS_CFG, items), []);
+  assert.deepEqual(inventoryCombinationIssues(GLASS, GLASS_CFG, items, undefined), []);
+  assert.deepEqual(inventoryCombinationIssues(GLASS, GLASS_CFG, items, []), []);
+  assert.deepEqual(inventoryCombinationIssues(GLASS, GLASS_CFG, items, [["glassType", "thickness"]]), [{ glassType: "ID2", thickness: "12" }]);
+});
+
+test("exactKeys: an item with exactly both keys covers, key order is irrelevant", () => {
+  const items = [
+    item({ thickness: "12.76", glassType: "ID1" }), item({ glassType: "ID2", thickness: "10" }), item({ glassType: "ID2", thickness: "12" }),
+  ];
+  assert.deepEqual(inventoryCombinationIssues(GLASS, GLASS_CFG, items, [["glassType", "thickness"]]), []);
+  assert.deepEqual(inventoryCombinationIssues(GLASS, GLASS_CFG, items, [["thickness", "glassType"]]), []);
+});
+
+test("exactKeys: two lists, an item matching either list covers; another key set does not", () => {
+  const items = [item({ glassType: "ID1" }), item({ thickness: "12" })];
+  // old rule: the thickness-only item covers ID2 / 12
+  assert.deepEqual(inventoryCombinationIssues(GLASS, GLASS_CFG, items), [{ glassType: "ID2", thickness: "10" }]);
+  // [glassType] covers every ID1 combination; the thickness-only key set is in neither list
+  const out = inventoryCombinationIssues(GLASS, GLASS_CFG, items, [["glassType"], ["glassType", "thickness"]]);
+  assert.deepEqual(out, [{ glassType: "ID2", thickness: "10" }, { glassType: "ID2", thickness: "12" }]);
+  // adding [thickness] as a second declared list makes the thickness item cover ID2 / 12 again
+  const both = inventoryCombinationIssues(GLASS, GLASS_CFG, items, [["glassType"], ["thickness"]]);
+  assert.deepEqual(both, [{ glassType: "ID2", thickness: "10" }]);
+});
+
+test("exactKeys: an inactive item still covers nothing", () => {
+  const items = [item({ glassType: "ID1", thickness: "12.76" }, false)];
+  const out = inventoryCombinationIssues(GLASS, GLASS_CFG, items, [["glassType", "thickness"]]);
+  assert.equal(out.length, 3);
+});

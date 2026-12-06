@@ -313,3 +313,33 @@ describe("matchItems exactKeys (Q-D69)", () => {
     assert.equal(r.keySetMisses.length, 0);
   });
 });
+
+// ─── Unit near misses (Stage 42a B0) ─────────────────────────────────────────
+
+describe("matchItems unit misses (Stage 42a B0)", () => {
+  const vals = { glassType: "ID1", thickness: "12.76" };
+
+  test("an active item with equal rows but another unit is a unit miss, never matched", () => {
+    const r = matchItems([cand("LM", glass.rows, { measurementUnit: "m" })], query(vals));
+    assert.equal(r.matched.length, 0);
+    assert.deepEqual(r.unitMisses.map((c) => c.code), ["LM"]);
+  });
+
+  test("inactive, other type, wrong rows and wrong key set are not unit misses", () => {
+    const r = matchItems([
+      cand("OFF", glass.rows, { measurementUnit: "m", active: false }),
+      cand("OTHER", glass.rows, { measurementUnit: "m", componentTypeId: "other" }),
+      cand("WRONG", { glassType: "ID9", thickness: "12.76" }, { measurementUnit: "m" }),
+      cand("SUB", { thickness: "12.76" }, { measurementUnit: "m" }),
+    ], query(vals, { exactKeys: ["glassType", "thickness"] }));
+    assert.equal(r.unitMisses.length, 0);
+    assert.equal(r.keySetMisses.length, 0);
+    assert.equal(r.inactive.length, 0);
+  });
+
+  test("a matching item in the right unit is unchanged and reports no unit miss", () => {
+    const r = matchItems([glass], query(vals));
+    assert.deepEqual(r.matched.map((c) => c.code), ["GLASS-1"]);
+    assert.equal(r.unitMisses.length, 0);
+  });
+});

@@ -20,6 +20,7 @@ import type { FormulaSetBody } from "@/lib/summary/types";
 import { inventoryCombinationIssues, inventoryLinkIssues, matchLinkedKeys } from "@/lib/inventory-link";
 import type { MatchRowItem } from "@/lib/inventory-link";
 import { readMatchRows } from "@/lib/inventory-matches";
+import { loadActiveExactKeys } from "@/lib/data/formula-exact-keys";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -110,6 +111,8 @@ export async function listComponentTypes(
   });
   if (!options.withInventoryLinkIssues) return parsed;
   const linked = await loadLinkedCodes(session.organizationId, parsed);
+  // Stage 42a B0: one read of the active set's exactKeys for the whole list.
+  const exact = await loadActiveExactKeys(session.organizationId);
   // Stage 35 B8: the active same-type codes ride along so the Catalog editor can flag an UNSAVED value with the
   // same rule (`inventoryLinkIssues` in lib/inventory-link.ts) before Save. Same read, no extra query.
   return parsed.map((t) => ({
@@ -119,7 +122,12 @@ export async function listComponentTypes(
     // Stage 37 Q1: linked fields that are Matches row keys (combination fields, not code fields) and the
     // combinations of them no active item covers. Batch 3 shows them; Batch 2 only serves the data.
     inventoryMatchLinkedKeys: [...matchKeysOf(t, linked)],
-    inventoryCombinationIssues: inventoryCombinationIssues(t.fieldsSchema, t.fieldOptionsConfig, linked.items.get(t.id) ?? []),
+    inventoryCombinationIssues: inventoryCombinationIssues(
+      t.fieldsSchema,
+      t.fieldOptionsConfig,
+      linked.items.get(t.id) ?? [],
+      exact.get(t.code),
+    ),
   }));
 }
 
@@ -182,7 +190,12 @@ function linkIssuesOf(t: LinkTypeInput, linked: LinkedInventory): Record<string,
  * org-level field option config (Stage 20 Batch 4 — folded in, see `listComponentTypes` above).
  * Returns null if not found or if it belongs to a different org.
  */
-export async function getComponentTypeById(session: SessionData, id: string) {
+export async function getComponentTypeById(
+  session: SessionData,
+  id: string,
+  /** Stage 42a B0: the formula-set read is opt-in; only the by-id GET route needs the combination check. */
+  options: { withFormulaExactKeys?: boolean } = {},
+) {
   const row = await prisma.componentType.findFirst({
     where: { id, organizationId: session.organizationId },
     include: { category: true, orgConfig: true },
@@ -195,11 +208,17 @@ export async function getComponentTypeById(session: SessionData, id: string) {
     fieldOptionsConfig: orgConfig ? parseFieldOptionsConfig(orgConfig.fieldOptionsConfig) : null,
   };
   const linked = await loadLinkedCodes(session.organizationId, [t]);
+  const exact = options.withFormulaExactKeys ? await loadActiveExactKeys(session.organizationId) : null;
   return {
     ...t,
     inventoryLinkIssues: linkIssuesOf(t, linked),
     inventoryMatchLinkedKeys: [...matchKeysOf(t, linked)],
-    inventoryCombinationIssues: inventoryCombinationIssues(t.fieldsSchema, t.fieldOptionsConfig, linked.items.get(t.id) ?? []),
+    inventoryCombinationIssues: inventoryCombinationIssues(
+      t.fieldsSchema,
+      t.fieldOptionsConfig,
+      linked.items.get(t.id) ?? [],
+      exact?.get(t.code),
+    ),
   };
 }
 

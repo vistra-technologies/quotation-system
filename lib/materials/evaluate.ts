@@ -268,7 +268,7 @@ function emitMatchLines(
   req: number,
 ): void {
   const exactKeys = formula.materialMatch?.exactKeys;
-  const { matched, inactive, keySetMisses } = matchItems(candidates, {
+  const { matched, inactive, keySetMisses, unitMisses } = matchItems(candidates, {
     typeId: sel.componentTypeId,
     unit: formula.unit,
     values: sel.config,
@@ -343,6 +343,12 @@ function emitMatchLines(
       const more = keySetMisses.length - 3;
       message += `; skipped (different fields): ${shown}${more > 0 ? ` and ${more} more` : ""}`;
     }
+  }
+  if (unitMisses.length > 0) {
+    // Stage 42a B0: name items skipped only because their unit differs (they are never billed).
+    const shown = unitMisses.slice(0, 3).map((c) => `${c.code} (${c.measurementUnit}, needs ${formula.unit})`).join(", ");
+    const more = unitMisses.length - 3;
+    message += `; skipped (different unit): ${shown}${more > 0 ? ` and ${more} more` : ""}`;
   }
   collector.add({
     kind: "UNRESOLVED_MATCH",
