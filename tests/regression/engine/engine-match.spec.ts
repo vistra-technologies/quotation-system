@@ -145,4 +145,80 @@ test.describe("materialMatch on the live engine (throwaway org B)", () => {
       }
     }
   });
+  // Stage 42a B0 (AC3): with the org's active formula set declaring materialMatch.exactKeys for the type, an item
+  // with a SUBSET of the keys no longer covers a combination (list and by-id); without exactKeys the result is
+  // today's. Lives here, not in catalog.spec, so the swap of org B's active set is ordered with the one above
+  // (two files swapping the same setting in parallel can race). Org B only: its own type and set (rgr- names,
+  // ledgered), assigned through withRecordedGlobalState and reverted; no project pins the set.
+  test("inventoryCombinationIssues honours the active set's exactKeys: a subset item stops covering; no exactKeys keeps today's result", async ({ sa, orgB, run, ledger }) => {
+    const B = (p: string) => orgApi(run.orgB.slug, p);
+    const sfx = tag();
+    const code = `RGREK${sfx}`.toUpperCase();
+    const cats = await json<{ categories: { id: string }[] }>(await sa.get(`${SA}/component-categories?orgId=${run.orgB.id}`));
+    const fieldsSchema = [
+      { key: "grade", label: "Grade", type: "dropdown", required: true, basic: true, inventoryLinked: true },
+      { key: "size", label: "Size", type: "dropdown", required: true, basic: true, dependsOn: "grade", inventoryLinked: true },
+    ];
+    const ct = await json<{ componentType: { id: string } }>(
+      await sa.post(`${SA}/component-types`, { data: { orgId: run.orgB.id, code, name: `${run.prefix}ek-type`, categoryId: cats.categories[0].id, fieldsSchema } }),
+      201,
+    );
+    const typeId = ct.componentType.id;
+    await expectStatus(
+      await orgB.put(B(`/component-types/${typeId}/field-values`), {
+        data: { fieldOptionsConfig: { grade: { options: ["G1", "G2"] }, size: { valueMap: { G1: ["S1"], G2: ["S2"] } } } },
+      }),
+      200,
+      "org B field values",
+    );
+    const mkItem = async (suffix: string, attributes: Record<string, string>) => {
+      const r = await orgB.post(B("/inventory"), { data: { code: `${run.prefix}ek-${suffix}-${sfx}`, name: "n", measurementUnit: "m²", componentTypeId: typeId, attributes } });
+      return (await json<{ item: { id: string } }>(r, 201)).item.id;
+    };
+    await mkItem("full", { grade: "G1", size: "S1" });
+    await mkItem("sub", { grade: "G2" }); // grade only: covers G2/S2 under the Stage 37 rule
+
+    type Row = { id: string; inventoryCombinationIssues: Array<Record<string, string>> };
+    const fromList = async () => {
+      const r = await orgB.get(`${B("/component-types")}?include=inventoryLinkIssues`);
+      return (await json<{ componentTypes: Row[] }>(r)).componentTypes.find((x) => x.id === typeId)!;
+    };
+    const fromId = async () => (await json<{ componentType: Row }>(await orgB.get(B(`/component-types/${typeId}`)))).componentType;
+    // baseline: org B's active set has no exactKeys for this type's code
+    expect((await fromList()).inventoryCombinationIssues).toEqual([]);
+    expect((await fromId()).inventoryCombinationIssues).toEqual([]);
+
+    const body = {
+      schemaVersion: 2,
+      slots: { [code]: { role: "glass", summaryParams: { glassType: "grade", thickness: "size" } } },
+      formulas: [{ id: "pane", slot: code, grain: "CELL", materialMatch: { itemType: code, exactKeys: ["grade", "size"] }, unit: "m²", quantity: "cell.widthMm * cell.heightMm / 1000000" }],
+    };
+    const setId = (await json<{ formulaSet: { id: string } }>(await postFormulaSet(sa, ledger, { name: `${run.prefix}fs-ek-${tag()}`, body }), 201)).formulaSet.id;
+    const spec = {
+      key: `org ${run.orgB.slug}.activeFormulaSetId`,
+      read: async () => (await listOrgs(sa)).find((o) => o.id === run.orgB.id)?.activeFormulaSetId ?? null,
+      write: async (v: unknown) => {
+        await expectStatus(await sa.patch(`${SA}/orgs/${run.orgB.id}`, { data: { formulaSetId: v } }), 200, "revert org B assignment");
+      },
+    };
+    await withRecordedGlobalState(
+      spec,
+      async () => {
+        await expectStatus(await sa.patch(`${SA}/orgs/${run.orgB.id}`, { data: { formulaSetId: setId } }), 200, "assign the exactKeys set to org B");
+      },
+      async () => {
+        expect((await fromList()).inventoryCombinationIssues).toEqual([{ grade: "G2", size: "S2" }]);
+        expect((await fromId()).inventoryCombinationIssues).toEqual([{ grade: "G2", size: "S2" }]);
+        const exact = await mkItem("exact", { size: "S2", grade: "G2" }); // exactly both keys: covers
+        expect((await fromList()).inventoryCombinationIssues).toEqual([]);
+        expect((await fromId()).inventoryCombinationIssues).toEqual([]);
+        await expectStatus(await orgB.patch(B(`/inventory/${exact}`), { data: { active: false } }), 200, "deactivate"); // inactive covers nothing
+        expect((await fromList()).inventoryCombinationIssues).toEqual([{ grade: "G2", size: "S2" }]);
+      },
+      globalStateFailuresFile(run.storageDir),
+    );
+    expect(await spec.read()).toBe(run.formulaSetId);
+    // back on the seeded set (no exactKeys for this type): the subset item covers again, same as the baseline
+    expect((await fromList()).inventoryCombinationIssues).toEqual([]);
+  });
 });
