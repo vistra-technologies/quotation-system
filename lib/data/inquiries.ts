@@ -25,6 +25,14 @@ export interface CreateInquiryInput {
   projectDeadline?: Date | null;
   projectBudget?: string | null;
   mainContractorName?: string | null;
+  mainContractorContactName?: string | null;
+  mainContractorPhone?: string | null;
+  mainContractorEmail?: string | null;
+  mainContractorAddressLine1?: string | null;
+  mainContractorAddressLine2?: string | null;
+  mainContractorCity?: string | null;
+  mainContractorState?: string | null;
+  mainContractorTaxNumber?: string | null;
   interiorContractorName?: string | null;
   mainConsultantName?: string | null;
   interiorConsultantName?: string | null;
@@ -53,6 +61,14 @@ export interface UpdateInquiryInput {
   projectDeadline?: Date | null;
   projectBudget?: string | null;
   mainContractorName?: string | null;
+  mainContractorContactName?: string | null;
+  mainContractorPhone?: string | null;
+  mainContractorEmail?: string | null;
+  mainContractorAddressLine1?: string | null;
+  mainContractorAddressLine2?: string | null;
+  mainContractorCity?: string | null;
+  mainContractorState?: string | null;
+  mainContractorTaxNumber?: string | null;
   interiorContractorName?: string | null;
   mainConsultantName?: string | null;
   interiorConsultantName?: string | null;
@@ -316,6 +332,14 @@ async function createInquiryOnce(
           projectDeadline: input.projectDeadline ?? null,
           projectBudget: input.projectBudget ?? null,
           mainContractorName: input.mainContractorName ?? null,
+          mainContractorContactName: input.mainContractorContactName ?? null,
+          mainContractorPhone: input.mainContractorPhone ?? null,
+          mainContractorEmail: input.mainContractorEmail ?? null,
+          mainContractorAddressLine1: input.mainContractorAddressLine1 ?? null,
+          mainContractorAddressLine2: input.mainContractorAddressLine2 ?? null,
+          mainContractorCity: input.mainContractorCity ?? null,
+          mainContractorState: input.mainContractorState ?? null,
+          mainContractorTaxNumber: input.mainContractorTaxNumber ?? null,
           interiorContractorName: input.interiorContractorName ?? null,
           mainConsultantName: input.mainConsultantName ?? null,
           interiorConsultantName: input.interiorConsultantName ?? null,
@@ -404,6 +428,14 @@ export async function updateInquiry(
     projectDeadline?: Date | null;
     projectBudget?: string | null;
     mainContractorName?: string | null;
+    mainContractorContactName?: string | null;
+    mainContractorPhone?: string | null;
+    mainContractorEmail?: string | null;
+    mainContractorAddressLine1?: string | null;
+    mainContractorAddressLine2?: string | null;
+    mainContractorCity?: string | null;
+    mainContractorState?: string | null;
+    mainContractorTaxNumber?: string | null;
     interiorContractorName?: string | null;
     mainConsultantName?: string | null;
     interiorConsultantName?: string | null;
@@ -428,6 +460,14 @@ export async function updateInquiry(
   if (input.projectDeadline !== undefined) data.projectDeadline = input.projectDeadline;
   if (input.projectBudget !== undefined) data.projectBudget = input.projectBudget;
   if (input.mainContractorName !== undefined) data.mainContractorName = input.mainContractorName;
+  if (input.mainContractorContactName !== undefined) data.mainContractorContactName = input.mainContractorContactName;
+  if (input.mainContractorPhone !== undefined) data.mainContractorPhone = input.mainContractorPhone;
+  if (input.mainContractorEmail !== undefined) data.mainContractorEmail = input.mainContractorEmail;
+  if (input.mainContractorAddressLine1 !== undefined) data.mainContractorAddressLine1 = input.mainContractorAddressLine1;
+  if (input.mainContractorAddressLine2 !== undefined) data.mainContractorAddressLine2 = input.mainContractorAddressLine2;
+  if (input.mainContractorCity !== undefined) data.mainContractorCity = input.mainContractorCity;
+  if (input.mainContractorState !== undefined) data.mainContractorState = input.mainContractorState;
+  if (input.mainContractorTaxNumber !== undefined) data.mainContractorTaxNumber = input.mainContractorTaxNumber;
   if (input.interiorContractorName !== undefined) data.interiorContractorName = input.interiorContractorName;
   if (input.mainConsultantName !== undefined) data.mainConsultantName = input.mainConsultantName;
   if (input.interiorConsultantName !== undefined) data.interiorConsultantName = input.interiorConsultantName;
@@ -577,6 +617,14 @@ async function convertInquiryToProjectOnce(
           projectDeadline: inquiry.projectDeadline ?? null,
           projectBudget: inquiry.projectBudget ?? null,
           mainContractorName: inquiry.mainContractorName ?? null,
+          mainContractorContactName: inquiry.mainContractorContactName ?? null,
+          mainContractorPhone: inquiry.mainContractorPhone ?? null,
+          mainContractorEmail: inquiry.mainContractorEmail ?? null,
+          mainContractorAddressLine1: inquiry.mainContractorAddressLine1 ?? null,
+          mainContractorAddressLine2: inquiry.mainContractorAddressLine2 ?? null,
+          mainContractorCity: inquiry.mainContractorCity ?? null,
+          mainContractorState: inquiry.mainContractorState ?? null,
+          mainContractorTaxNumber: inquiry.mainContractorTaxNumber ?? null,
           interiorContractorName: inquiry.interiorContractorName ?? null,
           mainConsultantName: inquiry.mainConsultantName ?? null,
           interiorConsultantName: inquiry.interiorConsultantName ?? null,

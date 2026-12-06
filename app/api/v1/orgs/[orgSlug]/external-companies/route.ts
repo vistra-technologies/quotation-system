@@ -10,6 +10,7 @@ import {
   listExternalCompanies,
   createExternalCompany,
 } from "@/lib/data/external-companies";
+import { COMPANY_DETAIL_FIELDS, parseDetailFields } from "@/lib/company-details";
 import { isSupportedCurrency, DEFAULT_CURRENCY_ERROR_MESSAGE } from "@/lib/currency";
 import { log } from "@/lib/logger";
 import { withRoute } from "@/lib/with-route";
@@ -21,6 +22,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * List all external companies for the org, A→Z by name.
+ * Returns exactly id, name, type, country, defaultCurrency per row (Q-D85): never contact details.
  *
  * Auth: any authenticated org member — no RBAC permission required.
  * This endpoint is intentionally ungated beyond authentication because it
@@ -63,7 +65,9 @@ export const GET = withRoute(
  * Create a new external company in the org.
  *
  * Auth: authenticated org member with MANAGE_USERS permission.
- * Body: { name, type, country, defaultCurrency } — all required.
+ * Body: { name, type, country, defaultCurrency } — all required; plus optional contactName, phone, email,
+ *   addressLine1, addressLine2, city, state, taxNumber (Stage 42b: trimmed, blank = null, max 200 chars
+ *   (email 254), email shape checked when filled; 400 naming the field).
  *   type: "DISTRIBUTOR" | "ARCHITECTURAL_FIRM"
  *   country: "INDIA" | "UAE"
  *   defaultCurrency: one of SUPPORTED_CURRENCIES (lib/currency.ts)
@@ -132,8 +136,11 @@ export const POST = withRoute(
     return apiBadRequest(DEFAULT_CURRENCY_ERROR_MESSAGE);
   }
 
+  const details = parseDetailFields(body, COMPANY_DETAIL_FIELDS);
+  if (!details.ok) return apiBadRequest(details.error);
+
   try {
-    await createExternalCompany(session, { name, type, country, defaultCurrency });
+    await createExternalCompany(session, { name, type, country, defaultCurrency, ...details.values });
     return NextResponse.json({ success: true }, { status: 201 });
   } catch (err) {
     log.error("[POST /api/v1/orgs/[orgSlug]/external-companies] createExternalCompany", { err });

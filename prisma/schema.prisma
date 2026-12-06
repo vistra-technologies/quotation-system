@@ -235,6 +235,14 @@ model ExternalCompany {
   name            String
   country         CompanyCountry         @default(INDIA)
   defaultCurrency CompanyDefaultCurrency @default(INR)
+  contactName String?
+  phone String?
+  email String?
+  addressLine1 String?
+  addressLine2 String?
+  city String?
+  state String?
+  taxNumber String?
   createdAt       DateTime               @default(now())
   updatedAt       DateTime               @updatedAt
   organization    Organization           @relation(fields: [organizationId], references: [id])
@@ -423,6 +431,14 @@ model Project {
   projectDeadline          DateTime? // client-facing deadline
   projectBudget            String?   // free text; avoids Decimal precision complexity
   mainContractorName       String?
+  mainContractorContactName       String?
+  mainContractorPhone       String?
+  mainContractorEmail       String?
+  mainContractorAddressLine1       String?
+  mainContractorAddressLine2       String?
+  mainContractorCity       String?
+  mainContractorState       String?
+  mainContractorTaxNumber       String?
   interiorContractorName   String?
   mainConsultantName       String?
   interiorConsultantName   String?
@@ -503,6 +519,14 @@ model Inquiry {
   projectDeadline          DateTime? // client-facing deadline
   projectBudget            String?   // free text; avoids Decimal precision complexity
   mainContractorName       String?
+  mainContractorContactName       String?
+  mainContractorPhone       String?
+  mainContractorEmail       String?
+  mainContractorAddressLine1       String?
+  mainContractorAddressLine2       String?
+  mainContractorCity       String?
+  mainContractorState       String?
+  mainContractorTaxNumber       String?
   interiorContractorName   String?
   mainConsultantName       String?
   interiorConsultantName   String?

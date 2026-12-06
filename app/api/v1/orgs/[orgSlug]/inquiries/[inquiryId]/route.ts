@@ -12,6 +12,7 @@ import {
   updateInquiry,
 } from "@/lib/data/inquiries";
 import { parseJsonObjectText, parseOptionalDate } from "@/lib/api-body";
+import { MAIN_CONTRACTOR_DETAIL_FIELDS, parseDetailFields } from "@/lib/company-details";
 import { isSupportedCurrency, CURRENCY_ERROR_MESSAGE } from "@/lib/currency";
 import {
   INVALID_QUICK_ESTIMATE,
@@ -129,6 +130,8 @@ export const PATCH = withRoute(
     "endClientName", "endClientPhone", "endClientEmail",
     "endClientAddressLine1", "endClientAddressLine2", "endClientCity", "endClientState",
     "endClientGstNumber",
+    // Stage 42b: a body holding only a main-contractor detail must be an update, not a dismiss.
+    ...MAIN_CONTRACTOR_DETAIL_FIELDS,
     // Stage 33 S33-17: without this a body holding only quickEstimate would fall through to DISMISS.
     "quickEstimate",
   ] as const;
@@ -182,6 +185,10 @@ export const PATCH = withRoute(
       v === undefined ? undefined :
       typeof v === "string" && v.trim() ? v.trim() : null;
 
+    // Stage 42b: absent key = unchanged, blank or null = cleared (unlike the legacy parseStr above).
+    const contractorDetails = parseDetailFields(body, MAIN_CONTRACTOR_DETAIL_FIELDS);
+    if (!contractorDetails.ok) return apiBadRequest(contractorDetails.error);
+
     // Stage 33 S33-17: absent = keep, an object replaces, null clears.
     let quickEstimate: ParsedQuickEstimate | null | undefined;
     if (body.quickEstimate === null) {
@@ -219,6 +226,7 @@ export const PATCH = withRoute(
         endClientCity: parseStr(body.endClientCity),
         endClientState: parseStr(body.endClientState),
         endClientGstNumber: parseStr(body.endClientGstNumber),
+        ...contractorDetails.values,
       });
       return NextResponse.json({ inquiry });
     } catch (err) {

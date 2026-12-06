@@ -2,18 +2,65 @@ import type { SupportedCurrency } from "@/lib/currency";
 import { prisma } from "@/lib/prisma";
 import type { SessionData } from "@/lib/session";
 import type { CompanyRecordCounts } from "@/lib/company-records";
+import { canReadCompanyDetails, type COMPANY_DETAIL_FIELDS } from "@/lib/company-details";
 import { companyHasRecords } from "@/lib/company-records";
 
 // ─── Reads ───────────────────────────────────────────────────────────────────
 
 /**
  * List all external companies in the session org, A→Z by name.
- * Returns full rows including type, country, and defaultCurrency, for the admin list table.
+ * Explicit slim select (Q-D85): id, name, type, country, defaultCurrency. Contact and billing
+ * details are never in the list; they come from getExternalCompanyDetails.
  */
 export async function listExternalCompanies(session: SessionData) {
   return prisma.externalCompany.findMany({
     where: { organizationId: session.organizationId },
+    select: { id: true, name: true, type: true, country: true, defaultCurrency: true },
     orderBy: { name: "asc" },
+  });
+}
+
+export type CompanyDetailValues = {
+  [K in (typeof COMPANY_DETAIL_FIELDS)[number]]: string | null;
+};
+
+/**
+ * Single company with its 8 contact and billing details (Stage 42b S42b-4).
+ * Scoped to the session org. Internal users read any company in the org; an external user reads
+ * only their own company. Returns null for a missing id, another org's id, and a foreign company
+ * (the route answers 404 for all three, so existence does not leak).
+ */
+export async function getExternalCompanyDetails(
+  session: SessionData,
+  id: string,
+): Promise<
+  | ({
+      id: string;
+      name: string;
+      type: string;
+      country: string;
+      defaultCurrency: string;
+    } & CompanyDetailValues)
+  | null
+> {
+  if (!canReadCompanyDetails(session, id)) return null;
+  return prisma.externalCompany.findFirst({
+    where: { id, organizationId: session.organizationId },
+    select: {
+      id: true,
+      name: true,
+      type: true,
+      country: true,
+      defaultCurrency: true,
+      contactName: true,
+      phone: true,
+      email: true,
+      addressLine1: true,
+      addressLine2: true,
+      city: true,
+      state: true,
+      taxNumber: true,
+    },
   });
 }
 
@@ -46,7 +93,7 @@ export type CreateExternalCompanyInput = {
   type: "DISTRIBUTOR" | "ARCHITECTURAL_FIRM";
   country: "INDIA" | "UAE";
   defaultCurrency: SupportedCurrency;
-};
+} & Partial<CompanyDetailValues>;
 
 /**
  * Create a new external company scoped to the session org.
@@ -63,6 +110,14 @@ export async function createExternalCompany(
       type: input.type,
       country: input.country,
       defaultCurrency: input.defaultCurrency,
+      contactName: input.contactName ?? null,
+      phone: input.phone ?? null,
+      email: input.email ?? null,
+      addressLine1: input.addressLine1 ?? null,
+      addressLine2: input.addressLine2 ?? null,
+      city: input.city ?? null,
+      state: input.state ?? null,
+      taxNumber: input.taxNumber ?? null,
     },
   });
 }
@@ -72,7 +127,7 @@ export type UpdateExternalCompanyInput = {
   type: "DISTRIBUTOR" | "ARCHITECTURAL_FIRM";
   country: "INDIA" | "UAE";
   defaultCurrency: SupportedCurrency;
-};
+} & Partial<CompanyDetailValues>;
 
 /**
  * Update an existing external company scoped to the session org.
@@ -96,6 +151,15 @@ export async function updateExternalCompany(
       type: input.type,
       country: input.country,
       defaultCurrency: input.defaultCurrency,
+      // Detail keys the caller did not send stay unchanged (undefined is skipped by Prisma); null clears.
+      contactName: input.contactName,
+      phone: input.phone,
+      email: input.email,
+      addressLine1: input.addressLine1,
+      addressLine2: input.addressLine2,
+      city: input.city,
+      state: input.state,
+      taxNumber: input.taxNumber,
     },
   });
   return true;

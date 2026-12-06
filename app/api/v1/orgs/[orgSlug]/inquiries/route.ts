@@ -8,6 +8,7 @@ import {
 } from "@/lib/api-error";
 import { listInquiriesPaginated, createInquiry } from "@/lib/data/inquiries";
 import { readJsonObject, parseOptionalDate } from "@/lib/api-body";
+import { MAIN_CONTRACTOR_DETAIL_FIELDS, parseDetailFields } from "@/lib/company-details";
 import { isSupportedCurrency, CURRENCY_ERROR_MESSAGE } from "@/lib/currency";
 import {
   INVALID_QUICK_ESTIMATE,
@@ -215,6 +216,9 @@ export const POST = withRoute(
   const endClientCity = parseStr(body.endClientCity);
   const endClientState = parseStr(body.endClientState);
   const endClientGstNumber = parseStr(body.endClientGstNumber);
+  // Stage 42b: main contractor contact and billing details (trim, blank = null, caps, email shape).
+  const contractorDetails = parseDetailFields(body, MAIN_CONTRACTOR_DETAIL_FIELDS);
+  if (!contractorDetails.ok) return apiBadRequest(contractorDetails.error);
 
   if (!name || !currency) {
     return apiBadRequest("name and currency are required");
@@ -251,6 +255,7 @@ export const POST = withRoute(
       endClientCity,
       endClientState,
       endClientGstNumber,
+      ...contractorDetails.values,
     });
     return NextResponse.json({ inquiry }, { status: 201 });
   } catch (err) {

@@ -9,11 +9,12 @@ import {
 } from "@/lib/api-error";
 import { requirePermission, PERMISSIONS, ForbiddenError } from "@/lib/rbac";
 import {
-  getExternalCompanyById,
+  getExternalCompanyDetails,
   updateExternalCompany,
   deleteExternalCompany,
 } from "@/lib/data/external-companies";
 import { companyHasRecordsMessage, COMPANY_HAS_RECORDS_CODE } from "@/lib/company-records";
+import { COMPANY_DETAIL_FIELDS, parseDetailFields } from "@/lib/company-details";
 import { isSupportedCurrency, DEFAULT_CURRENCY_ERROR_MESSAGE } from "@/lib/currency";
 import { log } from "@/lib/logger";
 import { withRoute } from "@/lib/with-route";
@@ -27,10 +28,11 @@ export const dynamic = "force-dynamic";
  * Get a single external company by ID, scoped to the org.
  *
  * Auth: any authenticated org member — no RBAC permission required.
- * Serves locked-company display on the project/inquiry create forms.
- * Tenancy: enforced by getApiSession() (403 on cross-org) and getExternalCompanyById()
- *          filtering on session.organizationId — returns null for companies
- *          that belong to a different org, surfaced as 404.
+ * Returns the 4 base fields plus the 8 contact and billing details (Stage 42b S42b-4).
+ * Internal users read any company in the org; an external user reads only their own company.
+ * Tenancy: enforced by getApiSession() (403 on cross-org) and getExternalCompanyDetails()
+ *          filtering on session.organizationId. A missing id, another org's company and (for an
+ *          external user) another company all return null, surfaced as the same 404.
  */
 export const GET = withRoute(
   "GET /api/v1/orgs/[orgSlug]/external-companies/[companyId]",
@@ -52,13 +54,13 @@ export const GET = withRoute(
   }
 
   try {
-    const company = await getExternalCompanyById(session, companyId);
+    const company = await getExternalCompanyDetails(session, companyId);
     if (!company) {
       return apiNotFound("External company not found");
     }
     return NextResponse.json({ company });
   } catch (err) {
-    log.error("[GET /api/v1/orgs/[orgSlug]/external-companies/[companyId]] getExternalCompanyById", { err });
+    log.error("[GET /api/v1/orgs/[orgSlug]/external-companies/[companyId]] getExternalCompanyDetails", { err });
     return apiServerError();
   }
 });
@@ -69,7 +71,9 @@ export const GET = withRoute(
  * Update an existing external company in the org.
  *
  * Auth: authenticated org member with MANAGE_USERS permission.
- * Body: { name, type, country, defaultCurrency } — all required.
+ * Body: { name, type, country, defaultCurrency } — all required. Optional detail fields (contactName,
+ *   phone, email, addressLine1, addressLine2, city, state, taxNumber): key absent = unchanged;
+ *   blank or null = cleared; string = trimmed and stored (max 200, email 254, email shape; 400 names the field).
  * Returns 200 on success, 404 if not found in org, 403 if lacking MANAGE_USERS.
  *
  * Stage 13 Batch 2.
@@ -132,12 +136,16 @@ export const PATCH = withRoute(
     return apiBadRequest(DEFAULT_CURRENCY_ERROR_MESSAGE);
   }
 
+  const details = parseDetailFields(body, COMPANY_DETAIL_FIELDS);
+  if (!details.ok) return apiBadRequest(details.error);
+
   try {
     const updated = await updateExternalCompany(session, companyId, {
       name,
       type,
       country,
       defaultCurrency,
+      ...details.values,
     });
     if (!updated) return apiNotFound("External company not found");
     return NextResponse.json({ success: true });

@@ -8,6 +8,7 @@ import {
 } from "@/lib/api-error";
 import { listProjectsPaginated, createProject } from "@/lib/data/projects";
 import { readJsonObject, parseOptionalDate } from "@/lib/api-body";
+import { MAIN_CONTRACTOR_DETAIL_FIELDS, parseDetailFields } from "@/lib/company-details";
 import { isSupportedCurrency, CURRENCY_ERROR_MESSAGE } from "@/lib/currency";
 import { isFormulaPinError } from "@/lib/data/formula-pin";
 import { log } from "@/lib/logger";
@@ -193,6 +194,10 @@ export const POST = withRoute(
   const projectDeadline = parseOptionalDate(body.projectDeadline, "projectDeadline");
   if ("error" in projectDeadline) return apiBadRequest(projectDeadline.error);
 
+  // Stage 42b: main contractor contact and billing details (trim, blank = null, caps, email shape).
+  const contractorDetails = parseDetailFields(body, MAIN_CONTRACTOR_DETAIL_FIELDS);
+  if (!contractorDetails.ok) return apiBadRequest(contractorDetails.error);
+
   if (!name || !currency) {
     return apiBadRequest("name and currency are required");
   }
@@ -219,6 +224,7 @@ export const POST = withRoute(
       endClientCity: parseStr(body.endClientCity),
       endClientState: parseStr(body.endClientState),
       endClientGstNumber: parseStr(body.endClientGstNumber),
+      ...contractorDetails.values,
     });
     return NextResponse.json({ project }, { status: 201 });
   } catch (err) {

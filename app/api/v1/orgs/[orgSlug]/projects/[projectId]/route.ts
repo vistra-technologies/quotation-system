@@ -8,6 +8,7 @@ import {
 } from "@/lib/api-error";
 import { getProjectById, updateProject, deleteProject } from "@/lib/data/projects";
 import { readJsonObject, parseOptionalDate } from "@/lib/api-body";
+import { MAIN_CONTRACTOR_DETAIL_FIELDS, parseDetailFields } from "@/lib/company-details";
 import { isSupportedCurrency, CURRENCY_ERROR_MESSAGE } from "@/lib/currency";
 import { log } from "@/lib/logger";
 import { withRoute } from "@/lib/with-route";
@@ -156,6 +157,11 @@ export const PATCH = withRoute(
   if ("endClientCity" in body) input.endClientCity = parseStr(body.endClientCity);
   if ("endClientState" in body) input.endClientState = parseStr(body.endClientState);
   if ("endClientGstNumber" in body) input.endClientGstNumber = parseStr(body.endClientGstNumber);
+
+  // Stage 42b: absent key = unchanged, blank or null = cleared (Q-D93 caps, email shape).
+  const contractorDetails = parseDetailFields(body, MAIN_CONTRACTOR_DETAIL_FIELDS);
+  if (!contractorDetails.ok) return apiBadRequest(contractorDetails.error);
+  Object.assign(input, contractorDetails.values);
 
   try {
     const result = await updateProject(session, projectId, input);

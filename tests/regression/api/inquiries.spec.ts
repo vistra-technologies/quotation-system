@@ -49,6 +49,18 @@ type Inquiry = {
   organizationId: string;
 };
 
+// Stage 42b: the 8 main-contractor contact and billing details (Q-D79).
+const MC_KEYS = [
+  "mainContractorContactName", "mainContractorPhone", "mainContractorEmail", "mainContractorAddressLine1",
+  "mainContractorAddressLine2", "mainContractorCity", "mainContractorState", "mainContractorTaxNumber",
+];
+const MC_NULLS = Object.fromEntries(MC_KEYS.map((k) => [k, null]));
+const MC_FULL = {
+  mainContractorContactName: "Raj Mehta", mainContractorPhone: "+91 22 5550 100", mainContractorEmail: "raj@mc.example",
+  mainContractorAddressLine1: "12 Link Road", mainContractorAddressLine2: "Andheri", mainContractorCity: "Mumbai",
+  mainContractorState: "Maharashtra", mainContractorTaxNumber: "27AAAAA0000A1Z5",
+};
+
 const nm = (c: Pick<Ctx, "run">, what: string) => `${c.run.prefix}${what}-${tag()}`;
 
 registerNegatives([
@@ -247,6 +259,7 @@ test.describe("inquiries: rules", () => {
     const archCoId = await distributorCompanyId({ run, as });
     const { id: inqId, body } = await createLedgered(as.admin, { run, ledger }, "inquiry", {
       name: nm({ run }, "inq-conv"), currency: "AED", externalCompanyId: archCoId, projectLocation: "Abu Dhabi", endClientName: "EC1", projectDeadline: "2026-12-31",
+      mainContractorName: "MC Co", ...MC_FULL,
     });
     expect(inqId, JSON.stringify(body)).not.toBeNull();
     const inq = body.inquiry as Inquiry;
@@ -267,6 +280,7 @@ test.describe("inquiries: rules", () => {
       name: inq.name, currency: "AED", projectLocation: "Abu Dhabi", destinationCountry: "UAE", status: "DRAFT",
       externalCompanyId: archCoId, inquiryId: inqId, endClientName: "EC1", projectDeadline: "2026-12-31T00:00:00.000Z",
       organizationId: run.testOrg.id, createdByUserId: run.users.architect.id,
+      mainContractorName: "MC Co", ...MC_FULL, // S42b-3: convert copies all 8 details
     });
     // Assert companyProjectNumber separately: the max read and convert are not atomic, so asserting
     // exact max+1 could flake if a concurrent worker creates a project in this company in that window.
@@ -368,6 +382,44 @@ test.describe("inquiries: rules", () => {
     const u = await as.admin.patch(url(`/inquiries/${inq.id}`), { data: { currency: "usd" } });
     expect(u.status(), await u.text()).toBe(200);
     expect((await json<{ inquiry: Inquiry }>(u)).inquiry.currency).toBe("USD");
+  });
+
+  test("main contractor details: create trims and nulls blanks, PATCH absent = unchanged, blank clears, only-detail PATCH is an update not a dismiss (AC4, AC5)", async ({ as, run, ledger, url }) => {
+    const { id, res, body } = await createLedgered(as.admin, { run, ledger }, "inquiry", {
+      name: nm({ run }, "inq-mc"), currency: "AED", ...MC_FULL, mainContractorPhone: "  +91 22 5550 100  ", mainContractorState: "   ",
+    });
+    expect(res.status(), JSON.stringify(body)).toBe(201);
+    expect(body.inquiry).toMatchObject({ ...MC_FULL, mainContractorState: null });
+    const plain = await createLedgered(as.admin, { run, ledger }, "inquiry", { name: nm({ run }, "inq-mc0"), currency: "AED" });
+    expect(plain.body.inquiry).toMatchObject(MC_NULLS);
+    const read = async () => (await json<{ inquiry: Record<string, unknown> }>(await as.admin.get(url(`/inquiries/${id}`)))).inquiry;
+    expect(await read()).toMatchObject({ ...MC_FULL, mainContractorState: null });
+
+    // a body holding only a detail key is an update (stays NEW), and leaves the other details unchanged
+    const only = await as.admin.patch(url(`/inquiries/${id}`), { data: { mainContractorState: " Goa " } });
+    expect(only.status(), await only.text()).toBe(200);
+    expect((await json<{ inquiry: Inquiry }>(only)).inquiry.status).toBe("NEW");
+    expect(await read()).toMatchObject({ ...MC_FULL, mainContractorState: "Goa", status: "NEW" });
+    // a base-field PATCH leaves every detail untouched; "" and null clear
+    expect((await as.admin.patch(url(`/inquiries/${id}`), { data: { projectLocation: "Pune" } })).status()).toBe(200);
+    expect(await read()).toMatchObject({ ...MC_FULL, mainContractorState: "Goa" });
+    const clr = await as.admin.patch(url(`/inquiries/${id}`), { data: { mainContractorPhone: "", mainContractorCity: null } });
+    expect(clr.status(), await clr.text()).toBe(200);
+    expect(await read()).toMatchObject({ mainContractorPhone: null, mainContractorCity: null, mainContractorEmail: "raj@mc.example" });
+
+    // invalid email or over-cap: 400 naming the field, nothing created, nothing changed
+    const badCreate = await createLedgered(as.admin, { run, ledger }, "inquiry", { name: nm({ run }, "inq-mc-bad"), currency: "AED", mainContractorEmail: "nope" });
+    expect(badCreate.res.status(), JSON.stringify(badCreate.body)).toBe(400);
+    expect(JSON.stringify(badCreate.body)).toContain("mainContractorEmail");
+    expect(badCreate.id).toBeNull();
+    const longCreate = await createLedgered(as.admin, { run, ledger }, "inquiry", { name: nm({ run }, "inq-mc-long"), currency: "AED", mainContractorCity: "c".repeat(201) });
+    expect(longCreate.res.status()).toBe(400);
+    for (const data of [{ mainContractorEmail: "nope" }, { mainContractorAddressLine1: "z".repeat(201) }]) {
+      const r = await as.admin.patch(url(`/inquiries/${id}`), { data: { name: `${nm({ run }, "x")}`, ...data } });
+      expect(r.status(), JSON.stringify(Object.keys(data))).toBe(400);
+      expect(((await r.json()) as { error: string }).error).toContain(Object.keys(data)[0]);
+    }
+    expect(await read()).toMatchObject({ mainContractorEmail: "raj@mc.example", mainContractorAddressLine1: "12 Link Road", status: "NEW" });
   });
 
   test("an unparseable date is 400 naming the field on create and on PATCH (nothing is created / changed)", async ({ as, f, run, ledger, url }) => {

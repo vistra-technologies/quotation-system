@@ -35,6 +35,14 @@ export interface CreateProjectInput {
   projectDeadline?: Date | null;
   projectBudget?: string | null;
   mainContractorName?: string | null;
+  mainContractorContactName?: string | null;
+  mainContractorPhone?: string | null;
+  mainContractorEmail?: string | null;
+  mainContractorAddressLine1?: string | null;
+  mainContractorAddressLine2?: string | null;
+  mainContractorCity?: string | null;
+  mainContractorState?: string | null;
+  mainContractorTaxNumber?: string | null;
   interiorContractorName?: string | null;
   mainConsultantName?: string | null;
   interiorConsultantName?: string | null;
@@ -217,6 +225,14 @@ export interface UpdateProjectInput {
   projectDeadline?: Date | null;
   projectBudget?: string | null;
   mainContractorName?: string | null;
+  mainContractorContactName?: string | null;
+  mainContractorPhone?: string | null;
+  mainContractorEmail?: string | null;
+  mainContractorAddressLine1?: string | null;
+  mainContractorAddressLine2?: string | null;
+  mainContractorCity?: string | null;
+  mainContractorState?: string | null;
+  mainContractorTaxNumber?: string | null;
   interiorContractorName?: string | null;
   mainConsultantName?: string | null;
   interiorConsultantName?: string | null;
@@ -337,6 +353,14 @@ async function createProjectOnce(
           projectDeadline: input.projectDeadline ?? null,
           projectBudget: input.projectBudget ?? null,
           mainContractorName: input.mainContractorName ?? null,
+          mainContractorContactName: input.mainContractorContactName ?? null,
+          mainContractorPhone: input.mainContractorPhone ?? null,
+          mainContractorEmail: input.mainContractorEmail ?? null,
+          mainContractorAddressLine1: input.mainContractorAddressLine1 ?? null,
+          mainContractorAddressLine2: input.mainContractorAddressLine2 ?? null,
+          mainContractorCity: input.mainContractorCity ?? null,
+          mainContractorState: input.mainContractorState ?? null,
+          mainContractorTaxNumber: input.mainContractorTaxNumber ?? null,
           interiorContractorName: input.interiorContractorName ?? null,
           mainConsultantName: input.mainConsultantName ?? null,
           interiorConsultantName: input.interiorConsultantName ?? null,
@@ -412,6 +436,14 @@ export async function updateProject(
       ...(input.projectDeadline !== undefined ? { projectDeadline: input.projectDeadline } : {}),
       ...(input.projectBudget !== undefined ? { projectBudget: input.projectBudget } : {}),
       ...(input.mainContractorName !== undefined ? { mainContractorName: input.mainContractorName } : {}),
+      ...(input.mainContractorContactName !== undefined ? { mainContractorContactName: input.mainContractorContactName } : {}),
+      ...(input.mainContractorPhone !== undefined ? { mainContractorPhone: input.mainContractorPhone } : {}),
+      ...(input.mainContractorEmail !== undefined ? { mainContractorEmail: input.mainContractorEmail } : {}),
+      ...(input.mainContractorAddressLine1 !== undefined ? { mainContractorAddressLine1: input.mainContractorAddressLine1 } : {}),
+      ...(input.mainContractorAddressLine2 !== undefined ? { mainContractorAddressLine2: input.mainContractorAddressLine2 } : {}),
+      ...(input.mainContractorCity !== undefined ? { mainContractorCity: input.mainContractorCity } : {}),
+      ...(input.mainContractorState !== undefined ? { mainContractorState: input.mainContractorState } : {}),
+      ...(input.mainContractorTaxNumber !== undefined ? { mainContractorTaxNumber: input.mainContractorTaxNumber } : {}),
       ...(input.interiorContractorName !== undefined ? { interiorContractorName: input.interiorContractorName } : {}),
       ...(input.mainConsultantName !== undefined ? { mainConsultantName: input.mainConsultantName } : {}),
       ...(input.interiorConsultantName !== undefined ? { interiorConsultantName: input.interiorConsultantName } : {}),

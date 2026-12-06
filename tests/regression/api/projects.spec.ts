@@ -238,6 +238,45 @@ test.describe("projects: create / read / patch / list", () => {
     expect((await json<{ project: Project }>(await as.admin.get(url(`/projects/${id}`)))).project.name).toBe(renamed);
   });
 
+  // Stage 42b (Q-D79, Q-D93): the 8 main-contractor contact and billing details on a project.
+  test("main contractor details: create trims and nulls blanks, PATCH absent = unchanged, blank clears, bad email or over-cap is 400 (AC5)", async ({ as, run, ledger, url }) => {
+    const keys = ["ContactName", "Phone", "Email", "AddressLine1", "AddressLine2", "City", "State", "TaxNumber"].map((k) => `mainContractor${k}`);
+    const full = {
+      mainContractorContactName: "Raj Mehta", mainContractorPhone: "+91 22 5550 100", mainContractorEmail: "raj@mc.example",
+      mainContractorAddressLine1: "12 Link Road", mainContractorAddressLine2: "Andheri", mainContractorCity: "Mumbai",
+      mainContractorState: "Maharashtra", mainContractorTaxNumber: "27AAAAA0000A1Z5",
+    };
+    const { id, res, body } = await createLedgered(as.admin, { run, ledger }, "project", {
+      name: nm({ run }, "proj-mc"), currency: "AED", ...full, mainContractorPhone: "  +91 22 5550 100 ", mainContractorState: "  ",
+    });
+    expect(res.status(), JSON.stringify(body)).toBe(201);
+    expect(body.project).toMatchObject({ ...full, mainContractorState: null });
+    const plain = await createLedgered(as.admin, { run, ledger }, "project", { name: nm({ run }, "proj-mc0"), currency: "AED" });
+    expect(plain.body.project).toMatchObject(Object.fromEntries(keys.map((k) => [k, null])));
+    const read = async () => (await json<{ project: Record<string, unknown> }>(await as.admin.get(url(`/projects/${id}`)))).project;
+
+    const p = await as.admin.patch(url(`/projects/${id}`), { data: { mainContractorState: " Goa ", mainContractorPhone: "" } });
+    expect(p.status(), await p.text()).toBe(200);
+    expect(await read()).toMatchObject({ ...full, mainContractorState: "Goa", mainContractorPhone: null });
+    // an unrelated PATCH leaves every detail untouched
+    expect((await as.admin.patch(url(`/projects/${id}`), { data: { projectLocation: "Pune" } })).status()).toBe(200);
+    expect(await read()).toMatchObject({ mainContractorState: "Goa", mainContractorPhone: null, mainContractorEmail: "raj@mc.example" });
+    const clr = await as.admin.patch(url(`/projects/${id}`), { data: { mainContractorCity: null } });
+    expect(clr.status(), await clr.text()).toBe(200);
+    expect((await read()).mainContractorCity).toBeNull();
+
+    const badCreate = await createLedgered(as.admin, { run, ledger }, "project", { name: nm({ run }, "proj-mc-bad"), currency: "AED", mainContractorEmail: "nope" });
+    expect(badCreate.res.status(), JSON.stringify(badCreate.body)).toBe(400);
+    expect(JSON.stringify(badCreate.body)).toContain("mainContractorEmail");
+    expect(badCreate.id).toBeNull();
+    for (const data of [{ mainContractorEmail: "nope" }, { mainContractorTaxNumber: "t".repeat(201) }]) {
+      const r = await as.admin.patch(url(`/projects/${id}`), { data });
+      expect(r.status(), JSON.stringify(Object.keys(data))).toBe(400);
+      expect(((await r.json()) as { error: string }).error).toContain(Object.keys(data)[0]);
+    }
+    expect(await read()).toMatchObject({ mainContractorEmail: "raj@mc.example", mainContractorTaxNumber: "27AAAAA0000A1Z5" });
+  });
+
   test("visibility: external users list only their company's projects; scope=mine filters by creator; company forced on create", async ({ as, f, run, ledger, url }) => {
     const distCo = await distributorCompanyId({ run, as });
     const otherCo = await f.externalCompany();

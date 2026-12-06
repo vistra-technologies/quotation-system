@@ -1,0 +1,25 @@
+-- Stage 42b B0: additive nullable contact and billing details (Q-D79)
+ALTER TABLE "ExternalCompany" ADD COLUMN "contactName" TEXT;
+ALTER TABLE "ExternalCompany" ADD COLUMN "phone" TEXT;
+ALTER TABLE "ExternalCompany" ADD COLUMN "email" TEXT;
+ALTER TABLE "ExternalCompany" ADD COLUMN "addressLine1" TEXT;
+ALTER TABLE "ExternalCompany" ADD COLUMN "addressLine2" TEXT;
+ALTER TABLE "ExternalCompany" ADD COLUMN "city" TEXT;
+ALTER TABLE "ExternalCompany" ADD COLUMN "state" TEXT;
+ALTER TABLE "ExternalCompany" ADD COLUMN "taxNumber" TEXT;
+ALTER TABLE "Inquiry" ADD COLUMN "mainContractorContactName" TEXT;
+ALTER TABLE "Inquiry" ADD COLUMN "mainContractorPhone" TEXT;
+ALTER TABLE "Inquiry" ADD COLUMN "mainContractorEmail" TEXT;
+ALTER TABLE "Inquiry" ADD COLUMN "mainContractorAddressLine1" TEXT;
+ALTER TABLE "Inquiry" ADD COLUMN "mainContractorAddressLine2" TEXT;
+ALTER TABLE "Inquiry" ADD COLUMN "mainContractorCity" TEXT;
+ALTER TABLE "Inquiry" ADD COLUMN "mainContractorState" TEXT;
+ALTER TABLE "Inquiry" ADD COLUMN "mainContractorTaxNumber" TEXT;
+ALTER TABLE "Project" ADD COLUMN "mainContractorContactName" TEXT;
+ALTER TABLE "Project" ADD COLUMN "mainContractorPhone" TEXT;
+ALTER TABLE "Project" ADD COLUMN "mainContractorEmail" TEXT;
+ALTER TABLE "Project" ADD COLUMN "mainContractorAddressLine1" TEXT;
+ALTER TABLE "Project" ADD COLUMN "mainContractorAddressLine2" TEXT;
+ALTER TABLE "Project" ADD COLUMN "mainContractorCity" TEXT;
+ALTER TABLE "Project" ADD COLUMN "mainContractorState" TEXT;
+ALTER TABLE "Project" ADD COLUMN "mainContractorTaxNumber" TEXT;
